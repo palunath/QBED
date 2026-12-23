@@ -177,9 +177,26 @@ def benchmark_d2(
     )
 
 
+from qbed.benchmarker.comparison import (
+    ComparisonConfig,
+    ComparisonRun,
+    MethodBenchmark,
+    pareto_front,
+    run_method_comparison,
+)
+from qbed.benchmarker.matrix_families import MatrixCase, generate_matrix_families
+
+
 __all__ = [
     "BenchmarkConfig",
     "BenchmarkMetrics",
     "BenchmarkRun",
+    "ComparisonConfig",
+    "ComparisonRun",
+    "MatrixCase",
+    "MethodBenchmark",
     "benchmark_d2",
+    "generate_matrix_families",
+    "pareto_front",
+    "run_method_comparison",
 ]

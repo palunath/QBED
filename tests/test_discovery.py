@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+from qbed.builders.fable_adapter import fable_package_version
 from qbed.discovery import analyze_matrix, assess_methods
 
 
@@ -19,7 +20,9 @@ def test_matrix_analysis_reports_real_properties_and_methods():
     assert properties.frobenius_norm == pytest.approx(np.sqrt(1.25))
     assert methods["D2 diagonal"].status == "available"
     assert methods["D3 sparse"].status == "not_implemented"
-    assert methods["FABLE"].status == "not_implemented"
+    assert methods["FABLE"].status == (
+        "available" if fable_package_version() else "not_implemented"
+    )
 
 
 def test_non_diagonal_and_rectangular_matrices_do_not_claim_d2_compatibility():

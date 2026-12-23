@@ -25,7 +25,21 @@ or algorithm discovery.
 - Added a local Streamlit lab for matrix entry and bounded CSV/NPY import,
   analysis, D2 construction, verification, benchmarks, experiment history, and
   export. The UI is split into focused entry-point, page, and component
-  modules; the largest web module is under 230 lines.
+  modules.
+- Added Phase 2 matrix analysis with explicit tolerances and bounded expensive
+  work, a source-aware method registry, deterministic matrix families, and
+  compatibility-gated D2/FABLE comparisons with selectable Pareto objectives.
+- Integrated the optional upstream `fable-circuits` 1.0.2 implementation
+  without vendoring its code. The adapter records FABLE scaling, padded size,
+  registers, compression threshold, package version, and construction timing.
+- Added separate append-only JSON/NPZ/QPY persistence for method comparisons;
+  existing D2 experiment records are neither removed nor rewritten.
+- Added the dedicated “Method comparison” page, including registry status,
+  hard qubit caps, measured resource/error output, Pareto fronts, and local
+  saving.
+- Added the state-of-the-art review, benchmark protocol, and open research
+  questions. Literature results and external-only software are not shown as
+  QBED benchmark results.
 - Added a loopback-only Windows launcher with telemetry disabled and a
   reproducible complex-matrix example.
 - Updated project, mathematical, installation, and contribution
@@ -35,14 +49,14 @@ or algorithm discovery.
 
 ## Verification
 
-- Full test suite: **58 passed**. Three warnings are from Qiskit's deprecated
+- Full test suite: **72 passed**. Three warnings are from Qiskit's deprecated
   `Gate.control()` argument behavior.
-- `compileall`, dependency consistency check, and Streamlit `AppTest` smoke
-  tests pass.
-- Browser-tested all pages, local CSV upload, D2 construction and verification,
-  saved experiment reloading, matrices/resources tabs, and benchmark display.
-- The dashboard's local pytest runner recorded the same passing test result in
-  `results/test_status.json`.
+- `compileall` and dependency consistency check pass.
+- Streamlit `AppTest` exercised comparison execution and local save/reload.
+- Browser-tested the new comparison route and a real generated D2/FABLE
+  comparison; both source and transpiled circuits independently verified.
+- The project venv has optional FABLE 1.0.2 installed for these tests; base
+  installations remain supported without the optional dependency.
 
 ## Technical decisions and limitations
 
@@ -56,12 +70,22 @@ or algorithm discovery.
 - Numerical verification within tolerance is not a mathematical proof.
   Float64 phase and rotation synthesis can lose relative accuracy for tiny
   normalized coefficients; these cases are surfaced in reports.
-- Only D2 is implemented. D3, D4, D5, D6, and FABLE are not available.
+- D2 and the optional FABLE adapter are integrated. S-FABLE, LS-FABLE, BITBLE,
+  Unitaria, Laplacian BEQC, and selected explicit-sparse implementations are
+  tracked as literature or external-code references, not QBED-run methods.
+- FABLE and all other dense verification remain subject to a hard 9-qubit
+  cap. The matrix-family generator also estimates its working set before
+  allocation.
+- The registry and measured comparisons do not imply novelty, a universal
+  winner, or quantum advantage.
 - The app stores experiment data locally; it does not transmit matrix data to
   external services.
 
-## Final packaging
+## Phase 2 deliverables
 
-The initial workspace had no Git repository or `.gitignore`. After the final
-source and secret review, add an appropriate `.gitignore`, initialize Git, and
-create one reviewed local snapshot. Do not configure a remote or push.
+- `STATE_OF_THE_ART.md`: cited method scope and explicit QBED/external status.
+- `BENCHMARK_PROTOCOL.md`: reproducible inputs, settings, metrics, memory cap,
+  Pareto interpretation, and persistence format.
+- `RESEARCH_QUESTIONS.md`: scoped questions requiring future measured evidence.
+- The existing repository history and experiment archive are preserved. Phase 2
+  is recorded locally without configuring a remote or pushing.

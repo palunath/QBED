@@ -1,20 +1,23 @@
 # QBED
 
 **Quantum Block Encoding Discovery** is a local research prototype for
-constructing, verifying, and measuring quantum block encodings. The current
-implemented construction is D2 for real or complex diagonal matrices. QBED
-does not claim to discover new algorithms or provide a quantum advantage.
+constructing, verifying, and measuring quantum block encodings. QBED includes
+its D2 diagonal constructor and an optional adapter to the upstream FABLE
+implementation. It does not claim to discover new algorithms or provide a
+quantum advantage.
 
 ## Current capabilities
 
 | Component | Status |
 | --- | --- |
 | D2 diagonal block encoding | Available; exact and explicit approximate modes |
-| Matrix analysis and D2 compatibility | Available |
+| FABLE block encoding | Optional upstream `fable-circuits` adapter; independently tested |
+| Matrix analysis and compatibility registry | Available; explicit tolerances and resource limits |
 | Independent numerical verifier | Available |
-| Reproducible Qiskit benchmarker | Available |
-| Local Streamlit laboratory and experiment history | Available |
-| D3 sparse, D4 low-rank, D5 Toeplitz, D6 hybrid, FABLE | Not implemented |
+| Reproducible multi-method benchmark and Pareto selection | D2 and FABLE only; other methods are not simulated |
+| Deterministic matrix families | Available; bounded working-set estimate |
+| Local Streamlit laboratory, experiment history, and comparison archive | Available |
+| S-FABLE, LS-FABLE, BITBLE, Unitaria, Laplacian and selected sparse methods | Literature/external-code registry only; no QBED adapters |
 
 The project is a prototype. Numerical verification within a tolerance is not
 a proof of exact mathematical equality. Float64 phase/rotation synthesis can
@@ -46,6 +49,16 @@ The declared web dependencies are Streamlit 1.69.0 and Plotly 7.2.0. The
 scientific stack uses Qiskit 2.6.3, NumPy, SciPy, pytest, and the supporting
 packages in `requirements.txt`. Dependency versions other than the explicit
 pins may resolve to newer compatible releases.
+
+FABLE is optional and is not installed with the base requirements. To enable
+the upstream implementation adapter:
+
+```powershell
+python -m pip install -r requirements-fable.txt
+```
+
+QBED does not vendor or redistribute FABLE source code. Review the upstream
+distribution terms before redistribution.
 
 ## Run a reproducible example
 
@@ -93,6 +106,9 @@ local use.
   reproduce with saved settings, and export a complete ZIP bundle.
 - **Benchmarks:** compare actual recorded dimensions, gates, depths, times,
   block errors, and validation statuses.
+- **Method comparison:** run compatible D2/FABLE circuits against generated
+  or supplied matrices, review registry status, choose Pareto objectives, and
+  save or download matrices, parameters, versions, verification reports, and QPY circuits.
 
 Input uploads are limited to 8 MiB and 128 rows/columns in the UI. Dense
 verification is limited to 9 total qubits to bound memory use. Large circuits
@@ -165,14 +181,20 @@ The app also supports bundle export and reproduction using the saved
 transpiler seed and construction parameters. Local experiment data is not
 intended to be committed or shared automatically.
 
+Method comparisons are stored separately under `results/comparisons/<id>/`.
+Each record contains the input matrix, provenance, method/status table,
+settings and software versions, measured verification/resources, and source
+and transpiled QPY circuits. Saving a comparison never removes or rewrites
+existing D2 experiments.
+
 ## Project structure
 
 ```text
 qbed/
-  builders/d2_diagonal.py   D2 circuit construction
-  discovery/                Matrix properties and compatibility
+  builders/                 D2 and optional FABLE circuit adapters
+  discovery/                Matrix analysis, registry, and strategy selection
   verifier/                 Independent numerical checks
-  benchmarker/              Reproducible resource measurement
+  benchmarker/              Matrix families, comparison, and Pareto selection
   experiments/              JSON / NPZ / QPY persistence
   visualization/            Matrix heatmaps and circuit text
   web/
@@ -181,13 +203,19 @@ qbed/
     new_experiment.py       Matrix input and D2 construction page
     history_page.py         Saved experiment history and comparison
     benchmarks_page.py      Recorded benchmark table
+    method_comparison_page.py  Method comparison and Pareto page
     components.py           Shared circuit, matrix, and result views
     matrix_input.py         Bounded manual / CSV / NPY parsing
 tests/                      Independent pytest coverage
-docs/                       Mathematical derivation and progress
+docs/                       Derivation, state of art, protocol, and progress
 examples/                   Reproducible experiments
 results/                    Local experiment artifacts
 ```
+
+See [the state-of-the-art review](docs/STATE_OF_THE_ART.md),
+[the benchmark protocol](docs/BENCHMARK_PROTOCOL.md), and
+[open research questions](docs/RESEARCH_QUESTIONS.md) for scope, sources, and
+interpretation limits.
 
 The scientific engine remains separate from the Streamlit interface.
 

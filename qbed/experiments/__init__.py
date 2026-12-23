@@ -5,5 +5,17 @@ from qbed.experiments.store import (
     ExperimentStore,
     LoadedExperiment,
 )
+from qbed.experiments.comparison_store import (
+    ComparisonMetadata,
+    ComparisonStore,
+    LoadedComparison,
+)
 
-__all__ = ["ExperimentMetadata", "ExperimentStore", "LoadedExperiment"]
+__all__ = [
+    "ComparisonMetadata",
+    "ComparisonStore",
+    "ExperimentMetadata",
+    "ExperimentStore",
+    "LoadedComparison",
+    "LoadedExperiment",
+]

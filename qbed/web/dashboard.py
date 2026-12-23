@@ -73,9 +73,10 @@ def render_dashboard(store: ExperimentStore, project_root: Path) -> None:
         ("Independent verifier", "Available"),
         ("Resource benchmarker", "Available"),
         ("Matrix analysis", "Available"),
+        ("Method comparison and Pareto selection", "Available"),
         ("Experiment history", "Available"),
         ("Local web laboratory", "Available"),
-        ("Optimization algorithms", "Not implemented"),
+        ("Autonomous method discovery", "Not implemented"),
     ]
     first, second, third = st.columns(3)
     first.metric("Recorded experiments", str(len(records)))
@@ -142,8 +143,9 @@ def render_dashboard(store: ExperimentStore, project_root: Path) -> None:
         )
     st.subheader("Known limitations")
     st.write(
-        "- D2 is the only implemented block-encoding constructor; D3, D4, D5, "
-        "D6, and FABLE are not available."
+        "- D2 and the optional FABLE upstream adapter are integrated. FABLE "
+        "requires requirements-fable.txt; S-FABLE, LS-FABLE, and other literature "
+        "methods remain unimplemented or reference-only."
     )
     st.write(
         "- Float64 rotation synthesis may lose relative accuracy for tiny "
