@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+
+# Test, type-checker, and coverage output
+.pytest_cache/
+.mypy_cache/
+.pyright/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local experiment data and application secrets
+/results/
+.streamlit/secrets.toml
+.env
+.env.*
+
+# Build output
+/build/
+/dist/
+
+# Operating system files
+.DS_Store
+Thumbs.db

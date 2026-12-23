@@ -1,0 +1,14 @@
+﻿numpy
+scipy
+matplotlib
+qiskit==2.6.3
+qiskit-aer
+pytest
+psutil
+sympy
+deap
+pyzx
+jupyterlab
+pylatexenc
+streamlit==1.69.0
+plotly==7.2.0
