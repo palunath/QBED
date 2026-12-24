@@ -28,6 +28,15 @@ not findings or claims of novelty.
 7. **How stable are conclusions across basis sets and optimization levels?**
    Repeat runs with declared target bases and seeds; separate source-circuit
    metrics from transpiler-specific metrics.
+8. **Which Pauli diagonalization model is actually used?** Future Pauli-based
+   builders must report global commutation and qubit-wise commutation
+   separately, and distinguish a general Clifford diagonalizer from local
+   Clifford transformations. Global commutation alone does not establish a
+   local-only implementation.
+9. **Are isometry APIs used with the intended dimensions and wire order?**
+   Before relying on Qiskit's isometry synthesis for a future builder, verify
+   the installed API signature, dimension conventions, and qubit ordering, then
+   independently check the resulting encoded block.
 
 Every question requires an explicit protocol and measured data before any
 conclusion is reported. The current Pareto front is descriptive for the

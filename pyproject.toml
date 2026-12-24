@@ -1,0 +1,8 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra"
+markers = [
+    "slow: tests longer than about ten seconds (deselect with -m 'not slow')",
+    "fable: tests that require the optional fable-circuits package",
+]

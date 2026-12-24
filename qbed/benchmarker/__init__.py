@@ -178,25 +178,45 @@ def benchmark_d2(
 
 
 from qbed.benchmarker.comparison import (
+    CandidateOutcome,
+    CandidateRequest,
+    CandidateRun,
     ComparisonConfig,
     ComparisonRun,
     MethodBenchmark,
     pareto_front,
+    run_candidates,
     run_method_comparison,
 )
 from qbed.benchmarker.matrix_families import MatrixCase, generate_matrix_families
+from qbed.benchmarker.metrics import (
+    alpha_over_spectral_norm,
+    counting_lower_bound_two_qubit_gates,
+    generic_block_parameters,
+    spectral_norm,
+    two_qubit_gate_count,
+)
 
 
 __all__ = [
     "BenchmarkConfig",
     "BenchmarkMetrics",
     "BenchmarkRun",
+    "CandidateOutcome",
+    "CandidateRequest",
+    "CandidateRun",
+    "alpha_over_spectral_norm",
     "ComparisonConfig",
     "ComparisonRun",
     "MatrixCase",
     "MethodBenchmark",
     "benchmark_d2",
+    "counting_lower_bound_two_qubit_gates",
+    "generic_block_parameters",
     "generate_matrix_families",
     "pareto_front",
+    "run_candidates",
     "run_method_comparison",
+    "spectral_norm",
+    "two_qubit_gate_count",
 ]

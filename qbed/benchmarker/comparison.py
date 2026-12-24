@@ -7,16 +7,28 @@ from importlib.metadata import PackageNotFoundError, version
 import math
 import platform
 from time import perf_counter
-from typing import Iterable
+from typing import Iterable, Mapping
 
 import numpy as np
 from numpy.typing import ArrayLike
 from qiskit import QuantumCircuit, transpile
 
 from qbed.benchmarker import BenchmarkConfig, _sorted_gate_counts, _two_qubit_depth
+from qbed.benchmarker.metrics import (
+    alpha_over_spectral_norm,
+    spectral_norm,
+    two_qubit_gate_count as _two_qubit_gate_count,
+)
 from qbed.builders.d2_diagonal import build_diagonal_block_encoding
 from qbed.builders.fable_adapter import (
     build_fable_block_encoding,
+)
+from qbed.core import (
+    Applicability,
+    BlockEncoding,
+    Builder,
+    get_builder,
+    registered_builders,
 )
 from qbed.discovery import MatrixAnalysisConfig
 from qbed.discovery.strategy_selector import (
@@ -29,6 +41,9 @@ from qbed.verifier import VerificationReport, block_error_bound, verify_block_en
 _MAX_DENSE_VERIFICATION_QUBITS = 9
 _OBJECTIVES = {
     "alpha",
+    "alpha_over_spectral_norm",
+    "alpha_weighted_two_qubit_count",
+    "total_qubits",
     "transpiled_size",
     "transpiled_depth",
     "transpiled_two_qubit_gate_count",
@@ -49,10 +64,18 @@ class ComparisonConfig:
     max_dense_qubits: int = _MAX_DENSE_VERIFICATION_QUBITS
     fable_compression_threshold: float = 0.0
     matrix_analysis: MatrixAnalysisConfig = MatrixAnalysisConfig()
+    transpiled_verification_tolerance: float | None = None
 
     def __post_init__(self) -> None:
         if not math.isfinite(self.verification_tolerance) or self.verification_tolerance < 0:
             raise ValueError("verification_tolerance must be finite and non-negative.")
+        if self.transpiled_verification_tolerance is not None and (
+            not math.isfinite(self.transpiled_verification_tolerance)
+            or self.transpiled_verification_tolerance < 0.0
+        ):
+            raise ValueError(
+                "transpiled_verification_tolerance must be finite and non-negative."
+            )
         if not 1 <= self.max_dense_qubits <= _MAX_DENSE_VERIFICATION_QUBITS:
             raise ValueError(
                 f"max_dense_qubits must be in [1, {_MAX_DENSE_VERIFICATION_QUBITS}]."
@@ -91,10 +114,32 @@ class MethodBenchmark:
     transpiled_verification: VerificationReport
     implementation_version: str
     parameters: tuple[tuple[str, object], ...]
+    variant: str = ""
+    total_qubits: int | None = None
+    ancilla_count: int | None = None
+    spectral_norm: float | None = None
+    alpha_over_spectral_norm: float | None = None
+    alpha_weighted_two_qubit_count: float | None = None
+    exact: bool = True
+    error_bound: float | None = None
+
+    @property
+    def candidate_id(self) -> str:
+        """Unique identifier for one measured method variant."""
+        return self.method_id if not self.variant else f"{self.method_id}@{self.variant}"
 
     def to_dict(self) -> dict[str, object]:
         return {
             "method_id": self.method_id,
+            "variant": self.variant,
+            "candidate_id": self.candidate_id,
+            "total_qubits": self.total_qubits,
+            "ancilla_count": self.ancilla_count,
+            "spectral_norm": self.spectral_norm,
+            "alpha_over_spectral_norm": self.alpha_over_spectral_norm,
+            "alpha_weighted_two_qubit_count": self.alpha_weighted_two_qubit_count,
+            "exact": self.exact,
+            "error_bound": self.error_bound,
             "name": self.name,
             "alpha": self.alpha,
             "source_gate_counts": self.source_gate_counts,
@@ -143,12 +188,114 @@ class ComparisonRun:
             "config": {
                 "benchmark": asdict(self.config.benchmark),
                 "verification_tolerance": self.config.verification_tolerance,
+                "transpiled_verification_tolerance": (
+                    self.config.transpiled_verification_tolerance
+                ),
                 "max_dense_qubits": self.config.max_dense_qubits,
                 "fable_compression_threshold": self.config.fable_compression_threshold,
                 "matrix_analysis": asdict(self.config.matrix_analysis),
             },
             "assessments": [item.to_dict() for item in self.assessments],
             "benchmarks": [item.to_dict() for item in self.benchmarks],
+            "library_versions": dict(self.library_versions),
+        }
+
+
+@dataclass(frozen=True)
+class CandidateRequest:
+    """One builder invocation; repeated method IDs allow explicit variants."""
+
+    method_id: str
+    options: Mapping[str, object] | tuple[tuple[str, object], ...] = ()
+    name: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.method_id:
+            raise ValueError("method_id must not be empty.")
+        if isinstance(self.options, Mapping):
+            options = tuple(sorted(self.options.items()))
+        else:
+            options = tuple(self.options)
+        keys = [key for key, _ in options]
+        if any(not isinstance(key, str) or not key for key in keys):
+            raise ValueError("Candidate option names must be non-empty strings.")
+        if len(set(keys)) != len(keys):
+            raise ValueError("Candidate option names must be unique.")
+        object.__setattr__(self, "options", tuple(sorted(options)))
+
+
+@dataclass(frozen=True)
+class CandidateOutcome:
+    """Result of running one requested candidate, including non-runnable cases."""
+
+    request: CandidateRequest
+    status: str
+    assessment: Applicability | None
+    benchmark: MethodBenchmark | None = None
+    reason: str = ""
+    error: str | None = None
+    candidate_id: str | None = None
+
+
+@dataclass(frozen=True)
+class CandidateRun:
+    """A generic builder campaign; only measured circuits enter ``benchmarks``."""
+
+    matrix: np.ndarray
+    config: ComparisonConfig
+    outcomes: tuple[CandidateOutcome, ...]
+    library_versions: tuple[tuple[str, str], ...]
+
+    def __post_init__(self) -> None:
+        matrix = np.array(self.matrix, dtype=np.complex128, copy=True)
+        matrix.setflags(write=False)
+        object.__setattr__(self, "matrix", matrix)
+
+    @property
+    def benchmarks(self) -> tuple[MethodBenchmark, ...]:
+        return tuple(
+            outcome.benchmark
+            for outcome in self.outcomes
+            if outcome.benchmark is not None
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "matrix_shape": list(self.matrix.shape),
+            "config": {
+                "benchmark": asdict(self.config.benchmark),
+                "verification_tolerance": self.config.verification_tolerance,
+                "transpiled_verification_tolerance": (
+                    self.config.transpiled_verification_tolerance
+                ),
+                "max_dense_qubits": self.config.max_dense_qubits,
+                "fable_compression_threshold": self.config.fable_compression_threshold,
+                "matrix_analysis": asdict(self.config.matrix_analysis),
+            },
+            "outcomes": [
+                {
+                    "method_id": outcome.request.method_id,
+                    "options": dict(outcome.request.options),
+                    "status": outcome.status,
+                    "candidate_id": outcome.candidate_id,
+                    "reason": outcome.reason,
+                    "error": outcome.error,
+                    "assessment": (
+                        None
+                        if outcome.assessment is None
+                        else {
+                            "applicable": outcome.assessment.applicable,
+                            "reason": outcome.assessment.reason,
+                            "required_qubits": outcome.assessment.required_qubits,
+                            "evidence": outcome.assessment.evidence,
+                        }
+                    ),
+                    "benchmark": (
+                        None if outcome.benchmark is None else outcome.benchmark.to_dict()
+                    ),
+                }
+                for outcome in self.outcomes
+            ],
             "library_versions": dict(self.library_versions),
         }
 
@@ -165,10 +312,6 @@ def _verification_to_dict(report: VerificationReport) -> dict[str, object]:
         "theoretical_bound_covers_error": report.theoretical_bound_covers_error,
         "warnings": list(report.warnings),
     }
-
-
-def _two_qubit_gate_count(circuit: QuantumCircuit) -> int:
-    return sum(len(instruction.qubits) == 2 for instruction in circuit.data)
 
 
 def _library_versions() -> tuple[tuple[str, str], ...]:
@@ -195,6 +338,9 @@ def _benchmark(
     implementation_version: str,
     parameters: tuple[tuple[str, object], ...],
     theoretical_error_bound: float | None = None,
+    variant: str = "",
+    exact: bool = True,
+    error_bound: float | None = None,
 ) -> MethodBenchmark:
     started = perf_counter()
     transpiled_circuit = transpile(
@@ -215,9 +361,17 @@ def _benchmark(
     source_verification = verify_block_encoding(
         circuit, matrix, alpha, **verification_args
     )
+    transpiled_verification_args = dict(verification_args)
+    if config.transpiled_verification_tolerance is not None:
+        transpiled_verification_args["tolerance"] = (
+            config.transpiled_verification_tolerance
+        )
     transpiled_verification = verify_block_encoding(
-        transpiled_circuit, matrix, alpha, **verification_args
+        transpiled_circuit, matrix, alpha, **transpiled_verification_args
     )
+    transpiled_two_qubit_gates = _two_qubit_gate_count(transpiled_circuit)
+    matrix_norm = spectral_norm(matrix)
+    alpha_ratio = alpha_over_spectral_norm(float(alpha), matrix)
     return MethodBenchmark(
         method_id=method_id,
         name=name,
@@ -229,7 +383,7 @@ def _benchmark(
         source_depth=circuit.depth(),
         transpiled_depth=transpiled_circuit.depth(),
         source_two_qubit_gate_count=_two_qubit_gate_count(circuit),
-        transpiled_two_qubit_gate_count=_two_qubit_gate_count(transpiled_circuit),
+        transpiled_two_qubit_gate_count=transpiled_two_qubit_gates,
         source_two_qubit_depth=_two_qubit_depth(circuit),
         transpiled_two_qubit_depth=_two_qubit_depth(transpiled_circuit),
         source_size=circuit.size(),
@@ -240,6 +394,16 @@ def _benchmark(
         transpiled_verification=transpiled_verification,
         implementation_version=implementation_version,
         parameters=parameters,
+        variant=variant,
+        total_qubits=int(circuit.num_qubits),
+        ancilla_count=len(ancilla_qubits),
+        spectral_norm=matrix_norm if math.isfinite(matrix_norm) else None,
+        alpha_over_spectral_norm=alpha_ratio,
+        alpha_weighted_two_qubit_count=(
+            None if alpha_ratio is None else alpha_ratio * transpiled_two_qubit_gates
+        ),
+        exact=exact,
+        error_bound=error_bound,
     )
 
 
@@ -327,6 +491,8 @@ def run_method_comparison(
                     ("padded_dimension", build.padded_dimension),
                     ("upstream_construction_seconds", build.construction_seconds),
                 ),
+                exact=build.compression_threshold == 0.0,
+                error_bound=None,
             )
         benchmarks.append(benchmark)
 
@@ -337,6 +503,221 @@ def run_method_comparison(
         benchmarks=tuple(benchmarks),
         library_versions=_library_versions(),
     )
+
+
+def _candidate_variant(
+    encoding: BlockEncoding, request: CandidateRequest
+) -> str:
+    if request.options:
+        return ",".join(f"{key}={value!r}" for key, value in request.options)
+    return encoding.variant
+
+
+def run_candidates(
+    matrix: ArrayLike,
+    *,
+    candidates: Iterable[CandidateRequest] | None = None,
+    config: ComparisonConfig = ComparisonConfig(),
+) -> CandidateRun:
+    """Run registered builders independently, retaining errors and refusals.
+
+    With no explicit requests, each registered builder is run once with its
+    default options. A failed candidate does not prevent the remaining
+    candidates from being measured.
+    """
+    raw = np.asarray(matrix)
+    if raw.ndim != 2 or raw.shape[0] == 0 or raw.shape[0] != raw.shape[1]:
+        raise ValueError("Candidate comparison requires a non-empty square matrix.")
+    if raw.dtype.kind not in "iufc":
+        raise TypeError("Candidate comparison requires numeric matrix entries.")
+    values = np.asarray(raw, dtype=np.complex128)
+    if not np.all(np.isfinite(values)):
+        raise ValueError("Candidate comparison requires finite matrix entries.")
+
+    requests = (
+        tuple(candidates)
+        if candidates is not None
+        else tuple(CandidateRequest(builder.method_id) for builder in registered_builders())
+    )
+    outcomes: list[CandidateOutcome] = []
+    seen_candidate_ids: set[str] = set()
+    for request in requests:
+        if not isinstance(request, CandidateRequest):
+            raise TypeError("candidates must contain CandidateRequest instances.")
+        try:
+            builder: Builder = get_builder(request.method_id)
+            assessment = builder.assess(values)
+        except Exception as error:
+            outcomes.append(
+                CandidateOutcome(
+                    request=request,
+                    status="error",
+                    assessment=None,
+                    error=f"{type(error).__name__}: {error}",
+                )
+            )
+            continue
+        if not isinstance(assessment, Applicability):
+            outcomes.append(
+                CandidateOutcome(
+                    request=request,
+                    status="error",
+                    assessment=None,
+                    error="Builder.assess must return an Applicability instance.",
+                )
+            )
+            continue
+        if not assessment.applicable:
+            outcomes.append(
+                CandidateOutcome(
+                    request=request,
+                    status="inapplicable",
+                    assessment=assessment,
+                    reason=assessment.reason,
+                )
+            )
+            continue
+        if (
+            assessment.required_qubits is not None
+            and assessment.required_qubits > config.max_dense_qubits
+        ):
+            reason = (
+                f"Builder requires {assessment.required_qubits} qubits; dense "
+                f"verification is limited to {config.max_dense_qubits}."
+            )
+            outcomes.append(
+                CandidateOutcome(
+                    request=request,
+                    status="inapplicable",
+                    assessment=assessment,
+                    reason=reason,
+                )
+            )
+            continue
+
+        construction_started = perf_counter()
+        try:
+            encoding = builder.build(values, **dict(request.options))
+        except Exception as error:
+            outcomes.append(
+                CandidateOutcome(
+                    request=request,
+                    status="error",
+                    assessment=assessment,
+                    error=f"{type(error).__name__}: {error}",
+                )
+            )
+            continue
+        construction_seconds = perf_counter() - construction_started
+        if not isinstance(encoding, BlockEncoding):
+            outcomes.append(
+                CandidateOutcome(
+                    request=request,
+                    status="error",
+                    assessment=assessment,
+                    error="Builder.build must return a BlockEncoding instance.",
+                )
+            )
+            continue
+        if encoding.method_id != request.method_id:
+            outcomes.append(
+                CandidateOutcome(
+                    request=request,
+                    status="error",
+                    assessment=assessment,
+                    error=(
+                        f"Builder returned method_id {encoding.method_id!r}, "
+                        f"expected {request.method_id!r}."
+                    ),
+                )
+            )
+            continue
+        if encoding.num_qubits > config.max_dense_qubits:
+            reason = (
+                f"Builder produced {encoding.num_qubits} qubits; dense "
+                f"verification is limited to {config.max_dense_qubits}."
+            )
+            outcomes.append(
+                CandidateOutcome(
+                    request=request,
+                    status="inapplicable",
+                    assessment=assessment,
+                    reason=reason,
+                )
+            )
+            continue
+
+        variant = _candidate_variant(encoding, request)
+        candidate_id = (
+            encoding.method_id if not variant else f"{encoding.method_id}@{variant}"
+        )
+        if candidate_id in seen_candidate_ids:
+            outcomes.append(
+                CandidateOutcome(
+                    request=request,
+                    status="error",
+                    assessment=assessment,
+                    candidate_id=candidate_id,
+                    error=f"Duplicate candidate identity {candidate_id!r}.",
+                )
+            )
+            continue
+        seen_candidate_ids.add(candidate_id)
+        try:
+            benchmark = _benchmark(
+                encoding.method_id,
+                request.name or builder.name,
+                encoding.circuit,
+                encoding.alpha,
+                matrix=values,
+                system_qubits=encoding.system_qubits,
+                ancilla_qubits=encoding.ancilla_qubits,
+                config=config,
+                construction_seconds=construction_seconds,
+                implementation_version=encoding.implementation_version,
+                parameters=encoding.parameters,
+                theoretical_error_bound=encoding.error_bound,
+                variant=variant,
+                exact=encoding.exact,
+                error_bound=encoding.error_bound,
+            )
+        except Exception as error:
+            outcomes.append(
+                CandidateOutcome(
+                    request=request,
+                    status="error",
+                    assessment=assessment,
+                    candidate_id=candidate_id,
+                    error=f"{type(error).__name__}: {error}",
+                )
+            )
+            continue
+        outcomes.append(
+            CandidateOutcome(
+                request=request,
+                status="completed",
+                assessment=assessment,
+                benchmark=benchmark,
+                candidate_id=candidate_id,
+            )
+        )
+
+    return CandidateRun(
+        matrix=values,
+        config=config,
+        outcomes=tuple(outcomes),
+        library_versions=_library_versions(),
+    )
+
+
+def _candidate_id(benchmark: object) -> str:
+    candidate_id = getattr(benchmark, "candidate_id", None)
+    if candidate_id is not None:
+        return str(candidate_id)
+    method_id = getattr(benchmark, "method_id", None)
+    if method_id is None:
+        raise AttributeError("Pareto candidates must expose candidate_id or method_id.")
+    return str(method_id)
 
 
 def pareto_front(
@@ -375,17 +756,21 @@ def pareto_front(
             all(other <= own + tolerance for other, own in zip(values, candidate_values))
             and any(other < own - tolerance for other, own in zip(values, candidate_values))
             for other_benchmark, values in eligible
-            if other_benchmark.method_id != candidate.method_id
+            if _candidate_id(other_benchmark) != _candidate_id(candidate)
         )
         if not dominated:
             front.append(candidate)
-    return tuple(sorted(front, key=lambda item: item.method_id))
+    return tuple(sorted(front, key=_candidate_id))
 
 
 __all__ = [
     "ComparisonConfig",
     "ComparisonRun",
+    "CandidateOutcome",
+    "CandidateRequest",
+    "CandidateRun",
     "MethodBenchmark",
     "pareto_front",
+    "run_candidates",
     "run_method_comparison",
 ]

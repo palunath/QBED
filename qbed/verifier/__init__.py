@@ -51,6 +51,18 @@ class ApproximationBounds(Protocol):
     rotation_operator_error_bound: float
 
 
+def _circuit_unitary(circuit: QuantumCircuit) -> np.ndarray:
+    """Return the circuit unitary in its input (logical) qubit ordering.
+
+    Qiskit transpilation can record initial and final qubit permutations in
+    ``circuit.layout`` instead of emitting SWAP gates. ``Operator.from_circuit``
+    applies that layout once; do not apply ``final_layout`` separately.
+    """
+    if getattr(circuit, "layout", None) is not None:
+        return Operator.from_circuit(circuit).data
+    return Operator(circuit).data
+
+
 def _validate_qubit_partition(
     total_qubits: int,
     system_qubits: Sequence[int],
@@ -206,7 +218,7 @@ def verify_block_encoding(
             ),
         )
 
-    unitary = Operator(circuit).data
+    unitary = _circuit_unitary(circuit)
     identity = np.eye(unitary.shape[0], dtype=np.complex128)
     unitarity_error = float(np.linalg.norm(unitary.conj().T @ unitary - identity, ord=2))
     block = extract_ancilla_block(
@@ -301,8 +313,8 @@ def verify_controlled_circuit(
     } != set(range(controlled_circuit.num_qubits)):
         raise ValueError("Control and target qubits must partition the controlled circuit.")
 
-    original = Operator(circuit).data
-    actual = Operator(controlled_circuit).data
+    original = _circuit_unitary(circuit)
+    actual = _circuit_unitary(controlled_circuit)
     expected = np.zeros_like(actual)
 
     def physical_index(target_index: int, control_value: int) -> int:

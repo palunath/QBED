@@ -12,9 +12,10 @@ quantum advantage.
 | --- | --- |
 | D2 diagonal block encoding | Available; exact and explicit approximate modes |
 | FABLE block encoding | Optional upstream `fable-circuits` adapter; independently tested |
+| SVD dilation reference | Generic dense, one-ancilla reference; not SIABLE |
 | Matrix analysis and compatibility registry | Available; explicit tolerances and resource limits |
 | Independent numerical verifier | Available |
-| Reproducible multi-method benchmark and Pareto selection | D2 and FABLE only; other methods are not simulated |
+| Reproducible multi-method benchmark and Pareto selection | Legacy runner/UI: D2 and FABLE; `run_candidates`: all registered builders, including SVD |
 | Deterministic matrix families | Available; bounded working-set estimate |
 | Local Streamlit laboratory, experiment history, and comparison archive | Available |
 | S-FABLE, LS-FABLE, BITBLE, Unitaria, Laplacian and selected sparse methods | Literature/external-code registry only; no QBED adapters |
@@ -191,10 +192,10 @@ existing D2 experiments.
 
 ```text
 qbed/
-  builders/                 D2 and optional FABLE circuit adapters
+  builders/                 D2, optional FABLE, and generic SVD adapters
   discovery/                Matrix analysis, registry, and strategy selection
   verifier/                 Independent numerical checks
-  benchmarker/              Matrix families, comparison, and Pareto selection
+  benchmarker/              Matrix families, candidate campaigns, and Pareto selection
   experiments/              JSON / NPZ / QPY persistence
   visualization/            Matrix heatmaps and circuit text
   web/

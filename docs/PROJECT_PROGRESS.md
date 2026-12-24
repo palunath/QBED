@@ -2,10 +2,10 @@
 
 ## Objective
 
-Build a reproducible research prototype for quantum block encodings with an
-independently verifiable D2 diagonal constructor, measured resources, and a
-private local web laboratory. The prototype does not claim quantum advantage
-or algorithm discovery.
+Build a reproducible research prototype for quantum block encodings with
+independently verifiable D2, FABLE, and generic SVD-dilation builders, measured
+resources, and a private local web laboratory. The prototype does not claim
+quantum advantage or algorithm discovery.
 
 ## Completed
 
@@ -46,11 +46,29 @@ or algorithm discovery.
   documentation. The license decision remains open.
 - Verified the launcher binds only to `127.0.0.1`; UI upload limits are 8 MiB
   and 128 rows/columns, and dense verification is bounded to 9 qubits.
+- Integrated Phase 3 E1-E7 on `phase3-integration`: transpiled-circuit
+  verification uses Qiskit's final layout once and records source/transpiled
+  tolerances independently; original comparison calls remain compatible.
+- Added a common `BlockEncoding`/`Builder` interface and registry with D2,
+  optional FABLE, and generic SVD-dilation adapters. The generic campaign
+  runner retains inapplicable candidates and per-candidate errors while
+  measuring every executable registered builder.
+- Added D2 `signed_ry` and exact parity-based CX pruning options. Defaults
+  preserve the previous synthesis, and any approximation is reflected in
+  exactness and its reported error bound.
+- Added spectral normalization and resource metrics, distinct candidate
+  identities for variants, and an explicitly model-dependent generic
+  parameter-counting lower bound.
+- Added a dense one-ancilla SVD dilation reference targeting
+  `alpha = ||A||_2`. It does not truncate singular values and is explicitly
+  not SIABLE; numerical synthesis errors are measured, not claimed as rigorous
+  bounds, and the full block is independently checked.
 
 ## Verification
 
-- Full test suite: **72 passed**. Three warnings are from Qiskit's deprecated
-  `Gate.control()` argument behavior.
+- Original baseline before Phase 3: **72 passed**.
+- Full suite after E1-E7 work: **140 passed**. Three warnings are from
+  Qiskit's deprecated `Gate.control()` argument behavior.
 - `compileall` and dependency consistency check pass.
 - Streamlit `AppTest` exercised comparison execution and local save/reload.
 - Browser-tested the new comparison route and a real generated D2/FABLE
@@ -70,14 +88,22 @@ or algorithm discovery.
 - Numerical verification within tolerance is not a mathematical proof.
   Float64 phase and rotation synthesis can lose relative accuracy for tiny
   normalized coefficients; these cases are surfaced in reports.
-- D2 and the optional FABLE adapter are integrated. S-FABLE, LS-FABLE, BITBLE,
-  Unitaria, Laplacian BEQC, and selected explicit-sparse implementations are
-  tracked as literature or external-code references, not QBED-run methods.
+- D2, the optional FABLE adapter, and a generic SVD reference are integrated.
+  S-FABLE, LS-FABLE, BITBLE, Unitaria, Laplacian BEQC, and selected
+  explicit-sparse implementations are tracked as literature or external-code
+  references, not QBED-run methods.
 - FABLE and all other dense verification remain subject to a hard 9-qubit
   cap. The matrix-family generator also estimates its working set before
   allocation.
 - The registry and measured comparisons do not imply novelty, a universal
   winner, or quantum advantage.
+- The compatibility Streamlit comparison page and `run_method_comparison`
+  continue to execute the existing D2/FABLE workflow. Generic builder
+  campaigns are exposed through the Python `run_candidates` API; the web page
+  has not been migrated to that engine.
+- Dense SVD dilation is capped at eight system qubits plus one ancilla.
+  SIABLE's recursive Block-ZXZ and diagonal migration construction remains
+  unimplemented.
 - The app stores experiment data locally; it does not transmit matrix data to
   external services.
 
@@ -85,7 +111,7 @@ or algorithm discovery.
 
 - `STATE_OF_THE_ART.md`: cited method scope and explicit QBED/external status.
 - `BENCHMARK_PROTOCOL.md`: reproducible inputs, settings, metrics, memory cap,
-  Pareto interpretation, and persistence format.
+  Pareto interpretation, persistence format, and the E1-E7 builder campaign.
 - `RESEARCH_QUESTIONS.md`: scoped questions requiring future measured evidence.
 - The existing repository history and experiment archive are preserved. Phase 2
   is recorded locally without configuring a remote or pushing.

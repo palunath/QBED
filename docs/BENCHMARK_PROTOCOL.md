@@ -3,10 +3,10 @@
 ## Purpose
 
 The protocol compares only circuits QBED actually constructs and can verify.
-At present these are D2 for exact diagonal matrices and the optional upstream
-FABLE adapter for finite square matrices that fit the dense-verification cap.
-Methods marked reference-only are reported in compatibility tables but are
-never assigned simulated metrics.
+The compatibility comparison API runs D2 for exact diagonal matrices and the
+optional upstream FABLE adapter. The generic candidate engine additionally
+runs the registered dense SVD dilation reference. Methods marked reference-only
+are reported in compatibility tables but are never assigned simulated metrics.
 
 ## Matrix inputs
 
@@ -32,9 +32,10 @@ description with each saved result.
    configured dense limit, and coefficient statistics under the recorded
    absolute/relative tolerances.
 2. Select candidates from explicit compatibility facts. D2 requires exact
-   zero off-diagonal entries in the comparison runner; FABLE requires a
-   finite square matrix and the optional package. Unsupported methods are not
-   run.
+   zero off-diagonal entries; FABLE requires a finite square matrix and the
+   optional package; the generic SVD reference accepts finite square matrices
+   within its dense-verification limit. Unsupported builders are marked
+   inapplicable rather than silently omitted.
 3. Pad the input with zeros only as required by the builder. Record the
    builder's scale `alpha` and the register partition.
 4. Transpile all candidates with the same basis, optimization level, and seed.
@@ -52,14 +53,44 @@ rotation angles, not input coefficients; measured circuit error is authoritative
 for that run. D2 comparisons use its exact construction mode. Approximate D2
 benchmarks remain available on the existing “New experiment” page.
 
+`run_candidates` evaluates every registered builder by default and also
+accepts repeated `CandidateRequest` entries to compare variants of one
+builder. Inapplicable candidates and per-candidate errors are retained in the
+run report; they do not stop other candidates. Its successful measurements
+can be passed directly to `pareto_front`. The legacy `run_method_comparison`
+API remains the compatibility-gated D2/FABLE path.
+
+The SVD dilation is a generic dense reference using one ancilla and targeting
+`alpha = ||A||_2`; it is not an implementation or reproduction of SIABLE.
+It does not truncate singular values. Unitary synthesis errors are numerically
+measured and checked, but are not claimed as rigorous analytic bounds, so its
+reported `error_bound` is unknown (`null`). The complete block is independently
+verified before returning a circuit. Verification is limited to circuits of
+at most 9 qubits (up to 8 system qubits plus the ancilla); this small dense
+reference is not intended for large-scale matrix synthesis.
+
 ## Resource metrics
 
 Record source and transpiled gate counts, total size, circuit depth, two-qubit
 gate count and depth, total qubits, construction time, and transpilation time.
+Also record the matrix spectral norm, `alpha / ||A||_2`, and the diagnostic
+`(alpha / ||A||_2) * transpiled_two_qubit_gate_count`. The latter is a
+normalization-aware comparison indicator, not a universal estimate of the cost
+of every downstream quantum algorithm: success probability, controlled
+operations, depth, ancillas, non-Clifford synthesis, and the algorithm's own
+access model may change end-to-end cost. For the zero matrix, the ratio is
+undefined and is recorded as `null`.
 All candidates in one run use the same basis and transpiler configuration.
 Gate-count/depth figures are circuit properties under that configuration;
 wall-clock construction and transpilation times are environment-dependent and
 must not be treated as universal algorithmic complexity.
+
+The parameter-counting lower bound is for almost all matrices in a specified
+generic family under the stated circuit model (arbitrary one-qubit gates and
+CX entanglers, with the normalization convention held fixed). It is not a
+per-instance optimum and must not be compared directly with an unrestricted
+two-qubit-gate count under an unrelated gate basis. Report its assumptions and
+the exact gate basis alongside any comparison.
 
 The runner enforces a hard maximum of 9 total qubits for dense verification.
 FABLE's circuit width is `2n+1` for padded system dimension `2^n`; larger

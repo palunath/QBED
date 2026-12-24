@@ -25,6 +25,9 @@ from qbed.visualization import matrix_text
 
 _PARETO_OBJECTIVES = {
     "Normalization alpha": "alpha",
+    "Alpha / spectral norm": "alpha_over_spectral_norm",
+    "Alpha-weighted two-qubit count": "alpha_weighted_two_qubit_count",
+    "Total qubits": "total_qubits",
     "Transpiled circuit size": "transpiled_size",
     "Transpiled depth": "transpiled_depth",
     "Transpiled two-qubit gate count": "transpiled_two_qubit_gate_count",
@@ -90,6 +93,7 @@ def _comparison_rows(
             "Method": item.name,
             "Pareto": item.method_id in front_ids,
             "Alpha": item.alpha,
+            "Alpha / ||A||2": item.alpha_over_spectral_norm,
             "Qubits": item.source_circuit.num_qubits,
             "Source gates": item.source_size,
             "Transpiled gates": item.transpiled_size,
@@ -198,7 +202,17 @@ def render_method_comparison(store: ComparisonStore) -> None:
         min_value=0.0,
         value=1e-10,
         format="%.3e",
-        help="Numerical threshold only; a passing result is not a proof of equality.",
+        help="Numerical threshold for the source circuit; passing is not a proof of equality.",
+    )
+    transpiled_verification_tolerance = st.number_input(
+        "Transpiled verification tolerance",
+        min_value=0.0,
+        value=float(verification_tolerance),
+        format="%.3e",
+        help=(
+            "Numerical threshold for the transpiled circuit. A larger value can "
+            "accept optimization-induced error; the measured error remains visible."
+        ),
     )
     basis = st.selectbox(
         "Common transpilation basis",
@@ -235,6 +249,9 @@ def render_method_comparison(store: ComparisonStore) -> None:
                 basis_gates=tuple(basis),
             ),
             verification_tolerance=float(verification_tolerance),
+            transpiled_verification_tolerance=float(
+                transpiled_verification_tolerance
+            ),
             max_dense_qubits=int(max_qubits),
             fable_compression_threshold=float(compression_threshold),
         )
@@ -295,6 +312,11 @@ def render_method_comparison(store: ComparisonStore) -> None:
                     "transpiler seed": run.config.benchmark.seed_transpiler,
                     "optimization level": run.config.benchmark.optimization_level,
                     "verification tolerance": run.config.verification_tolerance,
+                    "transpiled verification tolerance": (
+                        run.config.transpiled_verification_tolerance
+                        if run.config.transpiled_verification_tolerance is not None
+                        else run.config.verification_tolerance
+                    ),
                     "versions": dict(run.library_versions),
                 }
             )

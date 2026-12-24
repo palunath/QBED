@@ -5,22 +5,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 from time import perf_counter
-from typing import Literal, Sequence, overload
+from typing import Literal, overload
 
 import numpy as np
 from numpy.typing import ArrayLike
 from qiskit import QuantumCircuit, QuantumRegister
-from qiskit.circuit import Qubit
-
-
-@dataclass(frozen=True)
-class OmittedRotation:
-    """A multiplexed rotation omitted by approximate synthesis."""
-
-    family: Literal["ry", "rz"]
-    walsh_index: int
-    angle: float
-    operator_distance_bound: float
+from qbed.builders._multiplexer import (
+    OmittedRotation,
+    append_multiplexed_rotation as _append_multiplexed_rotation,
+    fwht as _fwht,
+)
 
 
 @dataclass(frozen=True)
@@ -38,68 +32,8 @@ class ApproximationReport:
     numerical_warnings: tuple[str, ...]
     classical_preprocessing_seconds: float
     circuit_synthesis_seconds: float
-
-
-def _fwht(values: np.ndarray) -> np.ndarray:
-    """Return the unnormalized Walsh-Hadamard transform of a vector."""
-    transformed = np.array(values, dtype=np.float64, copy=True)
-    if transformed.ndim != 1 or transformed.size == 0:
-        raise ValueError("FWHT input must be a non-empty vector.")
-    if transformed.size & (transformed.size - 1):
-        raise ValueError("FWHT input length must be a power of two.")
-
-    width = 1
-    while width < transformed.size:
-        blocks = transformed.reshape(-1, 2 * width)
-        left = blocks[:, :width].copy()
-        right = blocks[:, width:].copy()
-        blocks[:, :width] = left + right
-        blocks[:, width:] = left - right
-        width *= 2
-    return transformed
-
-
-def _rotation_distance_bound(angle: float) -> float:
-    """Compute ||R(angle) - I||_2 for an RY or RZ rotation."""
-    return 2.0 * abs(math.sin(angle / 4.0))
-
-
-def _append_multiplexed_rotation(
-    circuit: QuantumCircuit,
-    controls: Sequence[Qubit],
-    target: Qubit,
-    coefficients: np.ndarray,
-    family: Literal["ry", "rz"],
-    rotation_tolerance: float,
-    omitted: list[OmittedRotation],
-) -> None:
-    gray_code = [index ^ (index >> 1) for index in range(coefficients.size)]
-    append_rotation = circuit.ry if family == "ry" else circuit.rz
-
-    for position, walsh_index in enumerate(gray_code):
-        angle = float(coefficients[walsh_index])
-        omit = (
-            rotation_tolerance > 0.0
-            and angle != 0.0
-            and abs(angle) <= rotation_tolerance
-        )
-        if omit:
-            omitted.append(
-                OmittedRotation(
-                    family=family,
-                    walsh_index=walsh_index,
-                    angle=angle,
-                    operator_distance_bound=_rotation_distance_bound(angle),
-                )
-            )
-        elif angle != 0.0:
-            append_rotation(angle, target)
-
-        next_position = (position + 1) % len(gray_code)
-        changed_mask = walsh_index ^ gray_code[next_position]
-        if changed_mask:
-            control_bit = changed_mask.bit_length() - 1
-            circuit.cx(controls[control_bit], target)
+    encoding: Literal["ry_rz", "signed_ry"] = "ry_rz"
+    cx_pruning: bool = False
 
 
 def _stable_complex_magnitudes(values: np.ndarray) -> np.ndarray:
@@ -122,6 +56,8 @@ def build_diagonal_block_encoding(
     mode: Literal["exact"] | Literal["approximate"] = "exact",
     tolerance: float = 0.0,
     rotation_tolerance: float = 0.0,
+    encoding: Literal["ry_rz", "signed_ry", "auto"] = "ry_rz",
+    cx_pruning: bool = False,
     return_report: Literal[False] = False,
 ) -> tuple[QuantumCircuit, float]: ...
 
@@ -133,6 +69,8 @@ def build_diagonal_block_encoding(
     mode: Literal["exact"] | Literal["approximate"] = "exact",
     tolerance: float = 0.0,
     rotation_tolerance: float = 0.0,
+    encoding: Literal["ry_rz", "signed_ry", "auto"] = "ry_rz",
+    cx_pruning: bool = False,
     return_report: Literal[True],
 ) -> tuple[QuantumCircuit, float, ApproximationReport]: ...
 
@@ -143,6 +81,8 @@ def build_diagonal_block_encoding(
     mode: Literal["exact", "approximate"] = "exact",
     tolerance: float = 0.0,
     rotation_tolerance: float = 0.0,
+    encoding: Literal["ry_rz", "signed_ry", "auto"] = "ry_rz",
+    cx_pruning: bool = False,
     return_report: bool = False,
 ) -> tuple[QuantumCircuit, float] | tuple[
     QuantumCircuit, float, ApproximationReport
@@ -152,8 +92,10 @@ def build_diagonal_block_encoding(
     Exact mode rejects all nonzero off-diagonal entries and nonzero
     tolerances. Approximate mode may truncate entries whose complex modulus
     is at most ``tolerance`` and Walsh-synthesis rotations whose absolute
-    angle is at most ``rotation_tolerance`` (in radians). The circuit is
-    padded to the next power-of-two system dimension.
+    angle is at most ``rotation_tolerance`` (in radians). ``encoding`` selects
+    the complex RY/RZ construction, a real signed-RY construction, or automatic
+    selection. ``cx_pruning`` combines cancelling CX gates by parity; it is an
+    exact circuit identity. The circuit is padded to a power-of-two dimension.
 
     The returned ``alpha`` is the maximum modulus of the retained diagonal
     entries, or 1 for the zero matrix. With ``return_report=True``, explicit
@@ -162,6 +104,10 @@ def build_diagonal_block_encoding(
     build_started = perf_counter()
     if mode not in ("exact", "approximate"):
         raise ValueError("mode must be 'exact' or 'approximate'.")
+    if encoding not in ("ry_rz", "signed_ry", "auto"):
+        raise ValueError("encoding must be 'ry_rz', 'signed_ry', or 'auto'.")
+    if not isinstance(cx_pruning, (bool, np.bool_)):
+        raise TypeError("cx_pruning must be a boolean.")
     for name, value in (
         ("tolerance", tolerance),
         ("rotation_tolerance", rotation_tolerance),
@@ -250,10 +196,24 @@ def build_diagonal_block_encoding(
         )
     ratio_magnitudes = np.clip(ratio_magnitudes, 0.0, 1.0)
 
-    transverse = np.sqrt(np.maximum(0.0, (1.0 - ratio_magnitudes) * (1.0 + ratio_magnitudes)))
-    ry_angles = 2.0 * np.arctan2(transverse, ratio_magnitudes)
-    phases = np.angle(ratios)
-    phases[ratio_magnitudes == 0.0] = 0.0
+    real_diagonal = bool(np.all(ratios.imag == 0.0))
+    if encoding == "signed_ry" and not real_diagonal:
+        raise ValueError("encoding='signed_ry' requires a real retained diagonal.")
+    use_signed_ry = encoding == "signed_ry" or (
+        encoding == "auto" and real_diagonal
+    )
+    if use_signed_ry:
+        signed = np.clip(ratios.real, -1.0, 1.0)
+        transverse = np.sqrt(np.maximum(0.0, (1.0 - signed) * (1.0 + signed)))
+        ry_angles = 2.0 * np.arctan2(transverse, signed)
+        phases = np.zeros(padded_dimension, dtype=np.float64)
+    else:
+        transverse = np.sqrt(
+            np.maximum(0.0, (1.0 - ratio_magnitudes) * (1.0 + ratio_magnitudes))
+        )
+        ry_angles = 2.0 * np.arctan2(transverse, ratio_magnitudes)
+        phases = np.angle(ratios)
+        phases[ratio_magnitudes == 0.0] = 0.0
     rz_angles = -2.0 * phases
 
     reconstructed = np.exp(1j * phases) * np.cos(ry_angles / 2.0)
@@ -288,16 +248,19 @@ def build_diagonal_block_encoding(
             "ry",
             rotation_tolerance,
             omitted,
+            cx_pruning=bool(cx_pruning),
         )
-        _append_multiplexed_rotation(
-            circuit,
-            tuple(system),
-            ancilla[0],
-            rz_coefficients,
-            "rz",
-            rotation_tolerance,
-            omitted,
-        )
+        if not use_signed_ry:
+            _append_multiplexed_rotation(
+                circuit,
+                tuple(system),
+                ancilla[0],
+                rz_coefficients,
+                "rz",
+                rotation_tolerance,
+                omitted,
+                cx_pruning=bool(cx_pruning),
+            )
     else:
         circuit.x(ancilla[0])
     circuit_synthesis_seconds = perf_counter() - synthesis_started
@@ -316,6 +279,8 @@ def build_diagonal_block_encoding(
         numerical_warnings=tuple(dict.fromkeys(warnings)),
         classical_preprocessing_seconds=classical_preprocessing_seconds,
         circuit_synthesis_seconds=circuit_synthesis_seconds,
+        encoding="signed_ry" if use_signed_ry else "ry_rz",
+        cx_pruning=bool(cx_pruning),
     )
     if return_report:
         return circuit, alpha, report
