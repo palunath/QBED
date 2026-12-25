@@ -56,6 +56,14 @@ def test_legacy_comparison_reports_normalization_aware_metrics():
     run = run_method_comparison(np.diag([1.0, 0.5]))
 
     assert run.benchmarks
+    d2 = next(item for item in run.benchmarks if item.method_id == "d2_diagonal")
+    assert dict(d2.parameters) == {
+        "cx_pruning": False,
+        "encoding": "ry_rz",
+        "mode": "exact",
+        "rotation_tolerance": 0.0,
+        "tolerance": 0.0,
+    }
     for item in run.benchmarks:
         assert item.variant == "" and item.candidate_id == item.method_id
         assert item.total_qubits == item.source_circuit.num_qubits
@@ -68,6 +76,7 @@ def test_legacy_comparison_reports_normalization_aware_metrics():
         exported = item.to_dict()
         assert exported["candidate_id"] == item.method_id
         assert exported["alpha_over_spectral_norm"] == item.alpha_over_spectral_norm
+        assert "canonical_parameters" in exported
 
     front = pareto_front(
         run.benchmarks,

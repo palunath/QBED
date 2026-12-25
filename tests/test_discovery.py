@@ -2,7 +2,8 @@ import numpy as np
 import pytest
 
 from qbed.builders.fable_adapter import fable_package_version
-from qbed.discovery import analyze_matrix, assess_methods
+from qbed.core import registered_builders
+from qbed.discovery import METHODS, analyze_matrix, assess_methods, select_strategies
 
 
 def test_matrix_analysis_reports_real_properties_and_methods():
@@ -14,6 +15,7 @@ def test_matrix_analysis_reports_real_properties_and_methods():
     assert properties.shape == (3, 3)
     assert properties.rank == 2
     assert properties.is_diagonal is True
+    assert properties.is_exactly_diagonal is True
     assert properties.is_hermitian is True
     assert properties.is_unitary is False
     assert properties.spectral_norm == pytest.approx(1.0)
@@ -35,6 +37,33 @@ def test_non_diagonal_and_rectangular_matrices_do_not_claim_d2_compatibility():
     assert {
         item.name: item.status for item in assess_methods(rectangular)
     }["D2 diagonal"] == "incompatible"
+
+
+def test_tolerance_detected_diagonal_is_not_admissible_for_exact_d2():
+    matrix = np.array([[1.0, 1e-14], [0.0, 0.5]])
+    properties = analyze_matrix(matrix)
+    legacy_assessments = {
+        item.name: item for item in assess_methods(properties)
+    }
+    strategy = {
+        item.method_id: item for item in select_strategies(matrix)
+    }["d2_diagonal"]
+
+    assert properties.is_diagonal is True
+    assert properties.is_exactly_diagonal is False
+    assert legacy_assessments["D2 diagonal"].status == "incompatible"
+    assert "exactly zero" in legacy_assessments["D2 diagonal"].reason
+    assert strategy.matrix_compatible is False
+
+
+def test_integrated_scientific_methods_have_executable_builder_entries():
+    builder_ids = {builder.method_id for builder in registered_builders()}
+    integrated_ids = {
+        method.method_id for method in METHODS if method.qbed_integrated
+    }
+
+    assert integrated_ids <= builder_ids
+    assert {"d2_diagonal", "fable", "svd_dilation"} <= builder_ids
 
 
 def test_large_analysis_skips_expensive_dense_quantities():

@@ -4,9 +4,11 @@ import numpy as np
 import pytest
 
 from qbed.benchmarker import (
+    CandidateRequest,
     ComparisonConfig,
     generate_matrix_families,
     pareto_front,
+    run_candidates,
     run_method_comparison,
 )
 from qbed.builders.fable_adapter import (
@@ -190,8 +192,179 @@ def test_comparison_store_round_trips_matrix_metadata_and_circuits(tmp_path):
     assert record.provenance == {"case_id": "diagonal-real", "seed": 17}
     assert np.array_equal(loaded.matrix, matrix)
     assert set(loaded.circuits) == {item.method_id for item in run.benchmarks}
+    assert record.library_versions == dict(run.library_versions)
+    assert (
+        record.config["benchmark"]["seed_transpiler"]
+        == run.config.benchmark.seed_transpiler
+    )
+    assert (
+        record.config["verification_tolerance"]
+        == run.config.verification_tolerance
+    )
+    benchmark_metadata = record.benchmarks[0]
+    assert benchmark_metadata["transpiled_size"] == run.benchmarks[0].transpiled_size
+    assert benchmark_metadata["source_verification"]["tolerance"] == (
+        run.benchmarks[0].source_verification.tolerance
+    )
+    assert benchmark_metadata["transpiled_verification"]["tolerance"] == (
+        run.benchmarks[0].transpiled_verification.tolerance
+    )
     assert store.list_comparisons()[0].comparison_id == record.comparison_id
     assert archive.startswith(b"PK")
+
+
+def test_comparison_store_keeps_same_builder_variants_separate(tmp_path):
+    matrix = np.diag([1.0, -0.5, 0.25, -0.125])
+    run = run_candidates(
+        matrix,
+        candidates=(
+            CandidateRequest("d2_diagonal", {"encoding": "ry_rz"}),
+            CandidateRequest("d2_diagonal", {"encoding": "signed_ry"}),
+            CandidateRequest("unknown_builder"),
+        ),
+    )
+    store = ComparisonStore(tmp_path / "candidate-comparisons")
+
+    record = store.save(
+        run,
+        provenance={"case_id": "signed-diagonal", "seed": 19},
+        pareto_objectives=("alpha",),
+    )
+    loaded = store.load(record.comparison_id)
+    candidate_ids = {item.candidate_id for item in run.benchmarks}
+
+    assert record.run_kind == "candidate_campaign"
+    assert record.provenance == {"case_id": "signed-diagonal", "seed": 19}
+    assert set(loaded.circuits) == candidate_ids
+    assert {
+        item["candidate_id"] for item in record.benchmarks
+    } == candidate_ids
+    assert {
+        item["candidate_id"]
+        for item in record.outcomes
+        if item["candidate_id"] is not None
+    } == candidate_ids
+    assert len(record.pareto_candidate_ids) == 2
+    assert len(
+        {
+            record.artifacts["circuits"][candidate_id]["source"]
+            for candidate_id in candidate_ids
+        }
+    ) == 2
+    assert {
+        dict(item["parameters"])["encoding"] for item in record.benchmarks
+    } == {"ry_rz", "signed_ry"}
+    assert len(
+        {
+            item["canonical_options"]
+            for item in record.outcomes
+            if item["benchmark"] is not None
+        }
+    ) == 2
+    assert next(
+        item for item in record.outcomes if item["method_id"] == "unknown_builder"
+    )["status"] == "error"
+    assert all(item["canonical_parameters"] for item in record.benchmarks)
+
+
+def test_comparison_store_persists_builder_warnings_separately(tmp_path):
+    matrix = np.array([[1.0, 0.25], [0.0, 0.5]])
+    run = run_candidates(
+        matrix,
+        candidates=(CandidateRequest("svd_dilation"),),
+    )
+    store = ComparisonStore(tmp_path / "warning-comparisons")
+
+    record = store.save(run)
+    benchmark_metadata = record.benchmarks[0]
+    outcome_metadata = record.outcomes[0]["benchmark"]
+
+    assert benchmark_metadata["builder_warnings"]
+    assert tuple(benchmark_metadata["builder_warnings"]) == tuple(
+        outcome_metadata["builder_warnings"]
+    )
+    assert benchmark_metadata["prior_art"] == outcome_metadata["prior_art"]
+    assert "numerically measured" in benchmark_metadata["builder_warnings"][0]
+    assert "numerically measured" not in benchmark_metadata[
+        "source_verification"
+    ]["warnings"]
+
+
+def test_comparison_store_records_and_checks_matrix_fingerprint(tmp_path):
+    matrix = np.diag([1.0, -0.5])
+    store = ComparisonStore(tmp_path / "fingerprinted-comparisons")
+    run = run_method_comparison(matrix)
+
+    first = store.save(run)
+    second = store.save(run)
+
+    assert first.matrix_dtype == np.dtype(np.complex128).str
+    assert first.matrix_sha256 is not None and len(first.matrix_sha256) == 64
+    assert first.matrix_sha256 == second.matrix_sha256
+    assert first.qbed_git_commit is None or (
+        len(first.qbed_git_commit) in (40, 64)
+        and all(character in "0123456789abcdef" for character in first.qbed_git_commit)
+    )
+
+    matrix_path = (
+        tmp_path / "fingerprinted-comparisons" / first.comparison_id / "matrix.npz"
+    )
+    with np.load(matrix_path, allow_pickle=False) as archive:
+        altered = archive["input_matrix"].copy()
+    altered[0, 0] += 0.25
+    np.savez_compressed(matrix_path, input_matrix=altered)
+
+    with pytest.raises(ValueError, match="SHA-256"):
+        store.load(first.comparison_id)
+
+
+def test_comparison_store_loads_metadata_without_phase_b_fields(tmp_path):
+    import json
+
+    matrix = np.diag([1.0, 0.5])
+    store = ComparisonStore(tmp_path / "legacy-comparisons")
+    run = run_method_comparison(matrix)
+    record = store.save(run)
+    metadata_path = (
+        tmp_path / "legacy-comparisons" / record.comparison_id / "metadata.json"
+    )
+    payload = json.loads(metadata_path.read_text(encoding="utf-8"))
+    for key in (
+        "matrix_dtype",
+        "matrix_sha256",
+        "qbed_git_commit",
+        "run_kind",
+        "outcomes",
+        "pareto_candidate_ids",
+    ):
+        payload.pop(key, None)
+    comparison_dir = metadata_path.parent
+    for method_id, paths in payload["artifacts"]["circuits"].items():
+        legacy_source = f"{method_id}_source.qpy"
+        legacy_transpiled = f"{method_id}_transpiled.qpy"
+        (comparison_dir / paths["source"]).rename(comparison_dir / legacy_source)
+        (comparison_dir / paths["transpiled"]).rename(
+            comparison_dir / legacy_transpiled
+        )
+        payload["artifacts"]["circuits"][method_id] = {
+            "source": legacy_source,
+            "transpiled": legacy_transpiled,
+        }
+    for benchmark in payload["benchmarks"]:
+        benchmark.pop("builder_warnings", None)
+        benchmark.pop("prior_art", None)
+        benchmark.pop("canonical_parameters", None)
+    metadata_path.write_text(
+        json.dumps(payload, indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
+
+    loaded = store.load(record.comparison_id)
+
+    assert np.array_equal(loaded.matrix, matrix)
+    assert loaded.metadata.matrix_sha256 is None
+    assert loaded.metadata.run_kind == "method_comparison"
+    assert set(loaded.circuits) == {item.method_id for item in run.benchmarks}
 
 
 def test_fable_adapter_builds_verified_padded_complex_matrix():

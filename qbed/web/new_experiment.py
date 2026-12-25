@@ -8,6 +8,7 @@ from qiskit.exceptions import QiskitError
 from qiskit.transpiler.exceptions import TranspilerError
 
 from qbed.benchmarker import BenchmarkConfig, benchmark_d2
+from qbed.builders import D2Builder
 from qbed.discovery import MatrixProperties, analyze_matrix, assess_methods
 from qbed.experiments import ExperimentStore
 from qbed.web.components import render_run
@@ -82,7 +83,9 @@ def _show_properties(properties: MatrixProperties) -> None:
             "rank": properties.rank,
             "spectral norm": properties.spectral_norm,
             "Frobenius norm": properties.frobenius_norm,
-            "diagonal": properties.is_diagonal,
+            "diagonal (within structural tolerances)": properties.is_diagonal,
+            "exactly diagonal": properties.is_exactly_diagonal,
+            "analysis tolerances": dict(properties.tolerances),
             "Hermitian": properties.is_hermitian,
             "unitary": properties.is_unitary,
             "sparsity": properties.sparsity,
@@ -91,6 +94,31 @@ def _show_properties(properties: MatrixProperties) -> None:
             "condition number": properties.condition_number,
             "analysis warnings": properties.warnings,
         }
+    )
+
+
+def _d2_input_compatible(
+    matrix: np.ndarray,
+    properties: MatrixProperties,
+    *,
+    mode: str,
+    tolerance: float,
+) -> bool:
+    if (
+        matrix.ndim != 2
+        or matrix.shape[0] != matrix.shape[1]
+        or matrix.shape[0] > MAX_MATRIX_DIMENSION
+        or not properties.finite
+    ):
+        return False
+    if mode == "exact":
+        return D2Builder().assess(matrix).applicable
+    if mode != "approximate":
+        return False
+    off_diagonal = matrix.copy()
+    np.fill_diagonal(off_diagonal, 0.0)
+    return bool(
+        np.all(np.hypot(off_diagonal.real, off_diagonal.imag) <= tolerance)
     )
 
 
@@ -156,20 +184,12 @@ def render_new_experiment(store: ExperimentStore) -> None:
         help="Numerical threshold only; passing it is not a mathematical proof.",
     )
 
-    compatible = (
-        matrix.ndim == 2
-        and matrix.shape[0] == matrix.shape[1]
-        and matrix.shape[0] <= MAX_MATRIX_DIMENSION
-        and properties.finite
+    compatible = _d2_input_compatible(
+        matrix,
+        properties,
+        mode=mode,
+        tolerance=float(tolerance),
     )
-    if compatible and mode == "exact":
-        compatible = properties.is_diagonal is True
-    elif compatible:
-        off_diagonal = matrix.copy()
-        np.fill_diagonal(off_diagonal, 0.0)
-        compatible = bool(
-            np.all(np.hypot(off_diagonal.real, off_diagonal.imag) <= tolerance)
-        )
     if not compatible:
         st.warning(
             "D2 cannot construct this matrix with the selected mode and tolerance."

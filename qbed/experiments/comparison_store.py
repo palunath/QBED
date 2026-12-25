@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from io import BytesIO
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import subprocess
 from tempfile import TemporaryDirectory
 from typing import Any
 import uuid
@@ -17,7 +20,7 @@ import zipfile
 import numpy as np
 from qiskit import QuantumCircuit, qpy
 
-from qbed.benchmarker.comparison import ComparisonRun, pareto_front
+from qbed.benchmarker.comparison import CandidateRun, ComparisonRun, pareto_front
 
 
 _COMPARISON_ID = re.compile(r"^[0-9a-f]{32}$")
@@ -39,6 +42,12 @@ class ComparisonMetadata:
     pareto_objectives: tuple[str, ...]
     pareto_method_ids: tuple[str, ...]
     artifacts: dict[str, Any]
+    matrix_dtype: str | None = None
+    matrix_sha256: str | None = None
+    qbed_git_commit: str | None = None
+    run_kind: str = "method_comparison"
+    outcomes: tuple[dict[str, Any], ...] = ()
+    pareto_candidate_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -51,17 +60,54 @@ class LoadedComparison:
 
 
 def _jsonable(value: Any) -> Any:
-    if isinstance(value, dict):
-        return {str(key): _jsonable(item) for key, item in value.items()}
+    if isinstance(value, Mapping):
+        return {
+            str(key): _jsonable(item)
+            for key, item in sorted(value.items(), key=lambda pair: str(pair[0]))
+        }
     if isinstance(value, (tuple, list)):
         return [_jsonable(item) for item in value]
     if isinstance(value, np.ndarray):
-        return value.tolist()
+        return _jsonable(value.tolist())
     if isinstance(value, np.generic):
-        return value.item()
+        return _jsonable(value.item())
+    if isinstance(value, complex):
+        return {"__complex__": [_jsonable(value.real), _jsonable(value.imag)]}
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     raise TypeError(f"Value of type {type(value).__name__} is not JSON serializable.")
+
+
+def _matrix_sha256(matrix: np.ndarray) -> str:
+    canonical = np.asarray(matrix, dtype=np.dtype("<c16"), order="C")
+    header = json.dumps(
+        {"shape": list(canonical.shape), "dtype": canonical.dtype.str},
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    digest = hashlib.sha256()
+    digest.update(header)
+    digest.update(b"\0")
+    digest.update(canonical.tobytes(order="C"))
+    return digest.hexdigest()
+
+
+def _qbed_git_commit() -> str | None:
+    repository_root = Path(__file__).resolve().parents[2]
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "--verify", "HEAD"],
+            cwd=repository_root,
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+    except FileNotFoundError:
+        return None
+    commit = result.stdout.strip()
+    if result.returncode != 0 or not re.fullmatch(r"[0-9a-f]{40,64}", commit):
+        return None
+    return commit
 
 
 def _metadata_from_dict(payload: dict[str, Any]) -> ComparisonMetadata:
@@ -78,6 +124,22 @@ def _metadata_from_dict(payload: dict[str, Any]) -> ComparisonMetadata:
         pareto_objectives=tuple(str(value) for value in payload["pareto_objectives"]),
         pareto_method_ids=tuple(str(value) for value in payload["pareto_method_ids"]),
         artifacts=dict(payload["artifacts"]),
+        matrix_dtype=(
+            None if payload.get("matrix_dtype") is None else str(payload["matrix_dtype"])
+        ),
+        matrix_sha256=(
+            None if payload.get("matrix_sha256") is None else str(payload["matrix_sha256"])
+        ),
+        qbed_git_commit=(
+            None
+            if payload.get("qbed_git_commit") is None
+            else str(payload["qbed_git_commit"])
+        ),
+        run_kind=str(payload.get("run_kind", "method_comparison")),
+        outcomes=tuple(dict(value) for value in payload.get("outcomes", ())),
+        pareto_candidate_ids=tuple(
+            str(value) for value in payload.get("pareto_candidate_ids", ())
+        ),
     )
 
 
@@ -97,7 +159,7 @@ class ComparisonStore:
 
     def save(
         self,
-        run: ComparisonRun,
+        run: ComparisonRun | CandidateRun,
         *,
         name: str = "Method comparison",
         provenance: dict[str, Any] | None = None,
@@ -115,19 +177,36 @@ class ComparisonStore:
             raise ValueError("Only non-empty square matrices can be stored.")
         if not np.all(np.isfinite(values)):
             raise ValueError("The matrix must contain finite values.")
-        pareto_ids = tuple(
-            item.method_id
-            for item in pareto_front(
-                run.benchmarks,
-                objectives=pareto_objectives,
-            )
-        )
+        if isinstance(run, ComparisonRun):
+            run_kind = "method_comparison"
+            assessments = tuple(item.to_dict() for item in run.assessments)
+            outcomes: tuple[dict[str, Any], ...] = ()
+        elif isinstance(run, CandidateRun):
+            run_kind = "candidate_campaign"
+            assessments = ()
+            outcomes = tuple(_jsonable(run.to_dict()["outcomes"]))
+        else:
+            raise TypeError("run must be a ComparisonRun or CandidateRun.")
+
+        front = pareto_front(run.benchmarks, objectives=pareto_objectives)
+        candidate_ids = tuple(item.candidate_id for item in front)
+        if len(candidate_ids) != len(set(candidate_ids)):
+            raise ValueError("A comparison cannot contain duplicate candidate identities.")
         comparison_id = uuid.uuid4().hex
         artifact_paths: dict[str, Any] = {"matrix": "matrix.npz", "circuits": {}}
+        candidate_benchmarks = {}
         for benchmark in run.benchmarks:
-            artifact_paths["circuits"][benchmark.method_id] = {
-                "source": f"{benchmark.method_id}_source.qpy",
-                "transpiled": f"{benchmark.method_id}_transpiled.qpy",
+            candidate_id = benchmark.candidate_id
+            if candidate_id in candidate_benchmarks:
+                raise ValueError(
+                    f"Duplicate candidate identity {candidate_id!r} in comparison."
+                )
+            candidate_benchmarks[candidate_id] = benchmark
+            token = hashlib.sha256(candidate_id.encode("utf-8")).hexdigest()[:20]
+            artifact_paths["circuits"][candidate_id] = {
+                "method_id": benchmark.method_id,
+                "source": f"{token}_source.qpy",
+                "transpiled": f"{token}_transpiled.qpy",
             }
         metadata = ComparisonMetadata(
             comparison_id=comparison_id,
@@ -137,17 +216,23 @@ class ComparisonStore:
             provenance=_jsonable(provenance or {}),
             config=run.to_dict()["config"],
             library_versions=dict(run.library_versions),
-            assessments=tuple(item.to_dict() for item in run.assessments),
+            assessments=assessments,
             benchmarks=tuple(item.to_dict() for item in run.benchmarks),
             pareto_objectives=tuple(pareto_objectives),
-            pareto_method_ids=pareto_ids,
+            pareto_method_ids=tuple(item.method_id for item in front),
             artifacts=artifact_paths,
+            matrix_dtype=values.dtype.str,
+            matrix_sha256=_matrix_sha256(values),
+            qbed_git_commit=_qbed_git_commit(),
+            run_kind=run_kind,
+            outcomes=outcomes,
+            pareto_candidate_ids=candidate_ids,
         )
         with TemporaryDirectory(prefix=".qbed-comparison-", dir=self.root) as temporary:
             temporary_path = Path(temporary)
             np.savez_compressed(temporary_path / "matrix.npz", input_matrix=values)
-            for benchmark in run.benchmarks:
-                paths = artifact_paths["circuits"][benchmark.method_id]
+            for candidate_id, benchmark in candidate_benchmarks.items():
+                paths = artifact_paths["circuits"][candidate_id]
                 with (temporary_path / paths["source"]).open("wb") as stream:
                     qpy.dump(benchmark.source_circuit, stream)
                 with (temporary_path / paths["transpiled"]).open("wb") as stream:
@@ -159,6 +244,7 @@ class ComparisonStore:
                     _jsonable(metadata.__dict__),
                     stream,
                     ensure_ascii=False,
+                    sort_keys=True,
                     indent=2,
                     allow_nan=False,
                 )
@@ -182,15 +268,24 @@ class ComparisonStore:
         matrix_filename = _safe_filename(metadata.artifacts["matrix"])
         with np.load(directory / matrix_filename, allow_pickle=False) as archive:
             matrix = archive["input_matrix"].copy()
+        if tuple(int(value) for value in matrix.shape) != metadata.matrix_shape:
+            raise ValueError("The stored matrix shape does not match its metadata.")
+        if metadata.matrix_dtype is not None and matrix.dtype.str != metadata.matrix_dtype:
+            raise ValueError("The stored matrix dtype does not match its metadata.")
+        if (
+            metadata.matrix_sha256 is not None
+            and _matrix_sha256(matrix) != metadata.matrix_sha256
+        ):
+            raise ValueError("The stored matrix does not match its SHA-256 fingerprint.")
         circuits = {}
-        for method_id, paths in metadata.artifacts["circuits"].items():
+        for candidate_id, paths in metadata.artifacts["circuits"].items():
             source_filename = _safe_filename(paths["source"])
             transpiled_filename = _safe_filename(paths["transpiled"])
             with (directory / source_filename).open("rb") as stream:
                 source = qpy.load(stream)[0]
             with (directory / transpiled_filename).open("rb") as stream:
                 transpiled = qpy.load(stream)[0]
-            circuits[method_id] = (source, transpiled)
+            circuits[candidate_id] = (source, transpiled)
         return LoadedComparison(metadata=metadata, matrix=matrix, circuits=circuits)
 
     def export_bytes(self, comparison_id: str) -> bytes:

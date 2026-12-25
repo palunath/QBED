@@ -351,8 +351,10 @@ def _show_saved_comparisons(store: ComparisonStore) -> None:
                 "Name": item.name,
                 "Created": item.created_at,
                 "Dimension": item.matrix_shape,
-                "Methods": len(item.benchmarks),
-                "Pareto front": ", ".join(item.pareto_method_ids),
+                "Candidates": len(item.benchmarks),
+                "Pareto front": ", ".join(
+                    item.pareto_candidate_ids or item.pareto_method_ids
+                ),
             }
             for item in records[:20]
         ],

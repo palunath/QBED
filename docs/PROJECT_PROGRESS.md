@@ -63,13 +63,27 @@ quantum advantage or algorithm discovery.
   `alpha = ||A||_2`. It does not truncate singular values and is explicitly
   not SIABLE; numerical synthesis errors are measured, not claimed as rigorous
   bounds, and the full block is independently checked.
+- Consolidated Phase 3 benchmark persistence: generic candidate campaigns
+  preserve outcomes and key circuits by stable candidate ID, including
+  multiple variants of one builder. Builder warnings and prior-art notes are
+  stored separately from verifier warnings.
+- Added canonical builder-option serialization, effective historical D2
+  parameters, matrix shape/dtype/SHA-256 metadata, and the QBED Git commit when
+  available. Existing comparison archives without these optional metadata
+  fields remain readable.
+- Separated tolerance-based diagonal detection from exact D2 admissibility.
+  The experiment page asks the D2 builder before enabling exact construction;
+  the classification tolerances are unchanged.
 
 ## Verification
 
 - Original baseline before Phase 3: **72 passed**.
-- Full suite after E1-E7 work: **140 passed**. Three warnings are from
-  Qiskit's deprecated `Gate.control()` argument behavior.
-- `compileall` and dependency consistency check pass.
+- Full suite after E1-E7 work: **143 passed**; the earlier 140-test count was
+  stale.
+- Full suite after Phase B consolidation: **153 passed, 0 failed, 0 skipped**.
+  Three warnings are from Qiskit's deprecated `Gate.control()` argument
+  behavior.
+- Phase B `compileall` and `pip check` pass.
 - Streamlit `AppTest` exercised comparison execution and local save/reload.
 - Browser-tested the new comparison route and a real generated D2/FABLE
   comparison; both source and transpiled circuits independently verified.
@@ -85,6 +99,9 @@ quantum advantage or algorithm discovery.
 - Exact mode rejects nonzero off-diagonal entries and nonzero tolerances.
   Approximate mode has separate absolute input-entry and rotation-angle
   tolerances, with distinct conservative bounds.
+- `is_diagonal` is a structural detection under configured tolerances;
+  `is_exactly_diagonal` is a separate exact-zero fact used for D2 eligibility.
+  Neither classification changes the builder's mathematical requirements.
 - Numerical verification within tolerance is not a mathematical proof.
   Float64 phase and rotation synthesis can lose relative accuracy for tiny
   normalized coefficients; these cases are surfaced in reports.
@@ -106,6 +123,10 @@ quantum advantage or algorithm discovery.
   unimplemented.
 - The app stores experiment data locally; it does not transmit matrix data to
   external services.
+- A saved comparison fingerprint covers the stored complex128 matrix's
+  shape, dtype, and canonical little-endian data. The recorded Git commit
+  identifies `HEAD` when Git is available; neither the hash nor commit alone
+  guarantees complete reproduction or captures uncommitted source changes.
 
 ## Phase 2 deliverables
 

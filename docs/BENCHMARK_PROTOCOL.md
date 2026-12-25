@@ -57,8 +57,20 @@ benchmarks remain available on the existing “New experiment” page.
 accepts repeated `CandidateRequest` entries to compare variants of one
 builder. Inapplicable candidates and per-candidate errors are retained in the
 run report; they do not stop other candidates. Its successful measurements
-can be passed directly to `pareto_front`. The legacy `run_method_comparison`
-API remains the compatibility-gated D2/FABLE path.
+can be passed directly to `pareto_front`. Candidate option mappings are
+serialized canonically; when options are specified, the candidate ID includes
+a SHA-256 digest of the canonical request options and builder-declared variant.
+The effective builder parameters are recorded separately. The legacy
+`run_method_comparison` API remains the
+compatibility-gated D2/FABLE path and records its effective D2 defaults.
+Canonical options accept finite JSON-like values, complex numbers, and numeric
+NumPy scalars/arrays; unsupported value types are rejected rather than assigned
+an unstable identity.
+
+The executable builder registry and the scientific method registry have
+different purposes. The candidate runner uses the former; compatibility and
+publication metadata use the latter. An executable reference builder such as
+the generic SVD dilation need not be represented as a published method.
 
 The SVD dilation is a generic dense reference using one ancilla and targeting
 `alpha = ||A||_2`; it is not an implementation or reproduction of SIABLE.
@@ -125,12 +137,31 @@ record includes:
   applicable;
 - method compatibility/status and methods actually run;
 - normalization, approximation/compression parameters, numerical errors,
-  resources, and warnings;
+  resources, builder warnings, prior-art notes, and separate source/transpiled
+  verifier warnings;
 - Python, NumPy, SciPy, Qiskit, Aer, and optional FABLE versions;
 - transpiler basis, optimization level, seed, verification tolerance, and
   dense qubit cap;
 - source and transpiled circuits in QPY format, plus metadata JSON and an NPZ
   matrix archive.
+- matrix shape and stored dtype, SHA-256 fingerprint, supplied provenance and
+  seed, and the QBED Git `HEAD` commit when available.
+
+Generic candidate campaigns are persisted with their completed, inapplicable,
+and failed outcomes. Circuits and Pareto membership use `candidate_id` so
+variants of one builder remain distinct; `method_id` is retained as the
+builder/method key. Existing archives without candidate IDs or fingerprint
+metadata remain loadable. On loading a new archive, the matrix shape, dtype,
+and fingerprint are checked.
+
+The fingerprint is computed over a deterministic representation: a
+little-endian complex128 matrix in C order, with its shape and dtype included
+in the hashed header. This fingerprints the matrix actually used by the
+comparison, which is stored as complex128; it is not a record of the caller's
+pre-conversion NumPy dtype. A hash identifies stored matrix data but does not
+guarantee complete reproducibility. The commit records `HEAD`, not uncommitted
+changes; preserve the source tree and supplied provenance as well. Timings
+remain environment-dependent.
 
 Comparison persistence is append-only from the UI; it does not delete or
 rewrite the existing D2 experiment history. The store can reload and export a

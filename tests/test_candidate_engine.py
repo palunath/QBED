@@ -29,6 +29,26 @@ def test_default_engine_runs_every_registered_builder_or_reports_inapplicability
     assert run.to_dict()["matrix_shape"] == [2, 2]
 
 
+def test_candidate_benchmark_preserves_builder_warnings_and_prior_art():
+    run = run_candidates(
+        np.eye(2),
+        candidates=(CandidateRequest("svd_dilation"),),
+    )
+
+    benchmark = run.benchmarks[0]
+    exported = benchmark.to_dict()
+
+    assert run.outcomes[0].status == "completed"
+    assert benchmark.builder_warnings
+    assert "numerically measured" in benchmark.builder_warnings[0]
+    assert benchmark.prior_art
+    assert exported["builder_warnings"] == benchmark.builder_warnings
+    assert exported["prior_art"] == benchmark.prior_art
+    assert exported["source_verification"]["warnings"] == list(
+        benchmark.source_verification.warnings
+    )
+
+
 def test_variants_of_one_builder_keep_distinct_ids_and_enter_pareto_comparison():
     matrix = np.diag([1.0, -0.5, 0.25, -0.125])
     requests = (
@@ -43,6 +63,24 @@ def test_variants_of_one_builder_keep_distinct_ids_and_enter_pareto_comparison()
     assert len({item.candidate_id for item in run.outcomes}) == 2
     assert len(front) == 2
     assert all(item.exact for item in run.benchmarks)
+
+
+def test_candidate_option_identity_is_canonical_across_mapping_order():
+    first = CandidateRequest(
+        "d2_diagonal",
+        {"encoding": "signed_ry", "cx_pruning": True},
+    )
+    second = CandidateRequest(
+        "d2_diagonal",
+        {"cx_pruning": True, "encoding": "signed_ry"},
+    )
+
+    assert first.canonical_options == second.canonical_options
+    assert CandidateRequest(
+        "d2_diagonal", {"value": 1.0 + 2.0j}
+    ).canonical_options != CandidateRequest(
+        "d2_diagonal", {"value": {"__complex__": [1.0, 2.0]}}
+    ).canonical_options
 
 
 def test_inapplicable_and_failed_candidates_do_not_stop_the_campaign():

@@ -82,6 +82,7 @@ class MatrixProperties:
     coefficient_distribution: CoefficientDistribution
     tolerances: tuple[tuple[str, float], ...]
     warnings: tuple[str, ...]
+    is_exactly_diagonal: bool | None = None
 
     def to_dict(self) -> dict[str, object]:
         """Return a JSON-friendly summary."""
@@ -167,6 +168,7 @@ def _empty_properties(
         spectral_norm=None,
         frobenius_norm=None,
         is_diagonal=None,
+        is_exactly_diagonal=None,
         is_hermitian=None,
         is_unitary=None,
         sparsity=None,
@@ -235,6 +237,11 @@ def analyze_matrix(
 
     rows, columns = values.shape
     is_square = rows == columns
+    is_exactly_diagonal = (
+        bool(np.count_nonzero(values) == np.count_nonzero(np.diag(values)))
+        if is_square
+        else None
+    )
     structural_atol = config.structural_atol
     structural_rtol = config.structural_rtol
     is_diagonal: bool | None = None
@@ -415,6 +422,7 @@ def analyze_matrix(
         spectral_norm=spectral_norm,
         frobenius_norm=frobenius_norm,
         is_diagonal=is_diagonal,
+        is_exactly_diagonal=is_exactly_diagonal,
         is_hermitian=is_hermitian,
         is_unitary=is_unitary,
         sparsity=sparsity,
@@ -446,12 +454,12 @@ def assess_methods(properties: MatrixProperties) -> tuple[MethodAssessment, ...]
     if not square_finite:
         d2_status = "incompatible"
         d2_reason = "D2 requires a finite square matrix."
-    elif properties.is_diagonal is not True:
+    elif properties.is_exactly_diagonal is not True:
         d2_status = "incompatible"
-        d2_reason = "D2 requires a diagonal matrix under the configured tolerance."
+        d2_reason = "D2 requires exactly zero off-diagonal entries."
     else:
         d2_status = "available"
-        d2_reason = "D2 accepts diagonal matrices."
+        d2_reason = "D2 accepts exactly diagonal matrices."
 
     fable_available = square_finite and fable_package_version() is not None
     fable_status: MethodStatus = (

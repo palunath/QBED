@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from importlib.metadata import PackageNotFoundError, version
+import hashlib
+import json
 import math
 import platform
 from time import perf_counter
@@ -51,6 +53,92 @@ _OBJECTIVES = {
     "construction_seconds",
     "transpilation_seconds",
 }
+
+
+def _canonical_parameter_value(value: object) -> object:
+    """Normalize builder options to a deterministic, JSON-compatible value."""
+    if isinstance(value, np.generic):
+        dtype = value.dtype.newbyteorder("<").str
+        if value.dtype.kind == "b":
+            native_value: object = bool(value)
+        elif value.dtype.kind in "iu":
+            native_value = int(value)
+        elif value.dtype.kind == "f":
+            native_value = float(value)
+        elif value.dtype.kind == "c":
+            native_value = complex(value)
+        else:
+            raise TypeError(
+                f"Candidate option scalar dtype {value.dtype} is not supported."
+            )
+        return {
+            "__numpy_scalar__": {
+                "dtype": dtype,
+                "value": _canonical_parameter_value(native_value),
+            }
+        }
+    if value is None or isinstance(value, (bool, str, int)):
+        return value
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("Candidate options must not contain non-finite floats.")
+        return value
+    if isinstance(value, complex):
+        if not math.isfinite(value.real) or not math.isfinite(value.imag):
+            raise ValueError("Candidate options must not contain non-finite complex values.")
+        return {"__complex__": [value.real, value.imag]}
+    if isinstance(value, np.ndarray):
+        if value.dtype.kind not in "biufc":
+            raise TypeError("Candidate option arrays must have numeric dtypes.")
+        dtype = value.dtype.newbyteorder("<").str
+        return {
+            "__numpy_array__": {
+                "dtype": dtype,
+                "shape": list(value.shape),
+                "values": _canonical_parameter_value(value.tolist()),
+            }
+        }
+    if isinstance(value, Mapping):
+        if any(not isinstance(key, str) for key in value):
+            raise TypeError("Candidate option mapping keys must be strings.")
+        return {
+            "__mapping__": [
+                [key, _canonical_parameter_value(value[key])]
+                for key in sorted(value)
+            ]
+        }
+    if isinstance(value, tuple):
+        return {
+            "__tuple__": [
+                _canonical_parameter_value(item) for item in value
+            ]
+        }
+    if isinstance(value, list):
+        return [_canonical_parameter_value(item) for item in value]
+    raise TypeError(
+        f"Candidate option value of type {type(value).__name__} "
+        "has no canonical representation."
+    )
+
+
+def _canonical_options_json(
+    options: Mapping[str, object] | tuple[tuple[str, object], ...]
+) -> str:
+    pairs = tuple(options.items()) if isinstance(options, Mapping) else tuple(options)
+    keys = [key for key, _ in pairs]
+    if any(not isinstance(key, str) for key in keys):
+        raise TypeError("Parameter names must be strings.")
+    if len(keys) != len(set(keys)):
+        raise ValueError("Parameter names must be unique.")
+    values = dict(pairs)
+    normalized = _canonical_parameter_value(values)
+    return json.dumps(
+        normalized,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+    )
 
 
 @dataclass(frozen=True)
@@ -122,6 +210,8 @@ class MethodBenchmark:
     alpha_weighted_two_qubit_count: float | None = None
     exact: bool = True
     error_bound: float | None = None
+    builder_warnings: tuple[str, ...] = ()
+    prior_art: str = ""
 
     @property
     def candidate_id(self) -> str:
@@ -140,6 +230,8 @@ class MethodBenchmark:
             "alpha_weighted_two_qubit_count": self.alpha_weighted_two_qubit_count,
             "exact": self.exact,
             "error_bound": self.error_bound,
+            "builder_warnings": self.builder_warnings,
+            "prior_art": self.prior_art,
             "name": self.name,
             "alpha": self.alpha,
             "source_gate_counts": self.source_gate_counts,
@@ -156,6 +248,7 @@ class MethodBenchmark:
             "transpilation_seconds": self.transpilation_seconds,
             "implementation_version": self.implementation_version,
             "parameters": self.parameters,
+            "canonical_parameters": _canonical_options_json(self.parameters),
             "source_verification": _verification_to_dict(self.source_verification),
             "transpiled_verification": _verification_to_dict(
                 self.transpiled_verification
@@ -221,7 +314,13 @@ class CandidateRequest:
             raise ValueError("Candidate option names must be non-empty strings.")
         if len(set(keys)) != len(keys):
             raise ValueError("Candidate option names must be unique.")
-        object.__setattr__(self, "options", tuple(sorted(options)))
+        canonical_options = tuple(sorted(options))
+        _canonical_options_json(canonical_options)
+        object.__setattr__(self, "options", canonical_options)
+
+    @property
+    def canonical_options(self) -> str:
+        return _canonical_options_json(self.options)
 
 
 @dataclass(frozen=True)
@@ -276,6 +375,7 @@ class CandidateRun:
                 {
                     "method_id": outcome.request.method_id,
                     "options": dict(outcome.request.options),
+                    "canonical_options": outcome.request.canonical_options,
                     "status": outcome.status,
                     "candidate_id": outcome.candidate_id,
                     "reason": outcome.reason,
@@ -341,6 +441,8 @@ def _benchmark(
     variant: str = "",
     exact: bool = True,
     error_bound: float | None = None,
+    builder_warnings: tuple[str, ...] = (),
+    prior_art: str = "",
 ) -> MethodBenchmark:
     started = perf_counter()
     transpiled_circuit = transpile(
@@ -404,6 +506,8 @@ def _benchmark(
         ),
         exact=exact,
         error_bound=error_bound,
+        builder_warnings=tuple(builder_warnings),
+        prior_art=prior_art,
     )
 
 
@@ -463,8 +567,16 @@ def run_method_comparison(
                 config=config,
                 construction_seconds=construction_seconds,
                 implementation_version="QBED",
-                parameters=(("mode", "exact"),),
+                parameters=(
+                    ("cx_pruning", False),
+                    ("encoding", "ry_rz"),
+                    ("mode", "exact"),
+                    ("rotation_tolerance", 0.0),
+                    ("tolerance", 0.0),
+                ),
                 theoretical_error_bound=error_bound,
+                builder_warnings=approximation.numerical_warnings,
+                prior_art=get_builder(method_id).prior_art,
             )
         else:
             construction_started = perf_counter()
@@ -493,6 +605,11 @@ def run_method_comparison(
                 ),
                 exact=build.compression_threshold == 0.0,
                 error_bound=None,
+                builder_warnings=(
+                    "FABLE block error is measured numerically; no rigorous "
+                    "analytic bound is provided.",
+                ),
+                prior_art=get_builder(method_id).prior_art,
             )
         benchmarks.append(benchmark)
 
@@ -509,7 +626,19 @@ def _candidate_variant(
     encoding: BlockEncoding, request: CandidateRequest
 ) -> str:
     if request.options:
-        return ",".join(f"{key}={value!r}" for key, value in request.options)
+        identity_configuration = json.dumps(
+            {
+                "builder_variant": encoding.variant,
+                "request_options": request.canonical_options,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
+        digest = hashlib.sha256(
+            identity_configuration.encode("utf-8")
+        ).hexdigest()
+        return f"options-sha256-{digest}"
     return encoding.variant
 
 
@@ -680,6 +809,8 @@ def run_candidates(
                 variant=variant,
                 exact=encoding.exact,
                 error_bound=encoding.error_bound,
+                builder_warnings=encoding.warnings,
+                prior_art=encoding.prior_art,
             )
         except Exception as error:
             outcomes.append(
