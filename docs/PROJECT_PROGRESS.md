@@ -74,6 +74,16 @@ quantum advantage or algorithm discovery.
 - Separated tolerance-based diagonal detection from exact D2 admissibility.
   The experiment page asks the D2 builder before enabling exact construction;
   the classification tolerances are unchanged.
+- Added E8.1 as a standalone unitary transformation utility. It composes
+  `R†`, the source encoding, then `L`, validates zero-padded dimensions,
+  preserves `alpha` and register partitions, and independently verifies the
+  source and transformed blocks. Error diagnostics distinguish absolute from
+  alpha-normalized values and retain global phase.
+- Extended the E8 transformation diagnostics with E8.2 error propagation:
+  measured source/block and synthesis errors, matrix-relation residual `rho`,
+  both cross bounds, their minimum, and the simplified bound when its norm
+  conditions hold. Every reported propagation value is labeled conditional
+  and not formally certified; a measured violation fails the result.
 
 ## Verification
 
@@ -83,6 +93,15 @@ quantum advantage or algorithm discovery.
 - Full suite after Phase B consolidation: **153 passed, 0 failed, 0 skipped**.
   Three warnings are from Qiskit's deprecated `Gate.control()` argument
   behavior.
+- Full suite after E8.1: **162 passed**. Three warnings are from Qiskit's
+  deprecated `Gate.control()` argument behavior.
+- Full suite after E8.2: **176 passed**. Three warnings are from Qiskit's
+  deprecated `Gate.control()` argument behavior.
+- The 14 E8.2-focused tests cover exact and approximate synthesis, each
+  side's error, both cross formulas, the simplified-bound conditions,
+  approximate source encodings, relation residuals, unavailable bounds, and
+  injected violation.
+- E8.2 `compileall`, `pip check`, and `git diff --check` pass.
 - Phase B `compileall` and `pip check` pass.
 - Streamlit `AppTest` exercised comparison execution and local save/reload.
 - Browser-tested the new comparison route and a real generated D2/FABLE
@@ -105,6 +124,28 @@ quantum advantage or algorithm discovery.
 - Numerical verification within tolerance is not a mathematical proof.
   Float64 phase and rotation synthesis can lose relative accuracy for tiny
   normalized coefficients; these cases are surfaced in reports.
+- E8 transformations always mark their output `exact=False` and
+  `error_bound=None`. Numerical unitarity, matrix-relation, synthesis, and
+  block checks are reported separately. A source theoretical error bound may
+  be used as the source-error term but is never promoted to an output bound.
+- E8.1 uses `L ⊕ I` and `R ⊕ I` only after checking that the logical matrix
+  dimension fits the source circuit's system register and that the source
+  block independently matches the verifier's zero-padded convention.
+- E8.2 uses the provided conditional estimates
+  `epsilon' + b*delta_L + kappa*delta_R + rho` and
+  `epsilon' + kappa*delta_L + b*delta_R + rho`; it reports their minimum.
+  The simplified estimate `epsilon' + delta_L + delta_R + rho` is available
+  only when measured `b <= 1` and `kappa <= 1`. `epsilon'` is taken from a
+  source theoretical bound when present, otherwise from the measured source
+  error. All measured quantities use float64 norms, so the resulting
+  propagation estimates are conditional and not formally certified.
+- E8.2 does not use `epsilon' + min(b, kappa)*(delta_L + delta_R)`; that
+  expression is not justified by the two cross bounds alone.
+- E8.2 does not derive a certified output error bound or claim a new theorem.
+  Numerical unitarity checks do not prove the input matrices exactly unitary;
+  propagation estimates are unavailable when the source circuit fails its
+  numerical unitarity check. Synthesis, source, and final dense verification
+  remain limited to nine total qubits.
 - D2, the optional FABLE adapter, and a generic SVD reference are integrated.
   S-FABLE, LS-FABLE, BITBLE, Unitaria, Laplacian BEQC, and selected
   explicit-sparse implementations are tracked as literature or external-code

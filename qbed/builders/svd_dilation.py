@@ -42,26 +42,34 @@ def _validated_square(matrix: ArrayLike) -> np.ndarray:
     return values
 
 
-def synthesize_unitary_checked(unitary: np.ndarray) -> tuple[QuantumCircuit, float]:
-    """Synthesize a unitary and return its measured spectral synthesis error."""
+def synthesize_unitary_checked(
+    unitary: np.ndarray, *, unitarity_tolerance: float = 1e-10
+) -> tuple[QuantumCircuit, float]:
+    """Synthesize a numerically unitary matrix and measure its spectral error."""
+    if not math.isfinite(unitarity_tolerance) or unitarity_tolerance < 0.0:
+        raise ValueError("unitarity_tolerance must be finite and non-negative.")
     values = np.asarray(unitary, dtype=np.complex128)
     if (
         values.ndim != 2
         or values.shape[0] != values.shape[1]
-        or values.shape[0] < 2
+        or values.shape[0] < 1
         or values.shape[0] & (values.shape[0] - 1)
     ):
-        raise ValueError("The unitary must have power-of-two square dimension >= 2.")
+        raise ValueError("The unitary must have power-of-two square dimension >= 1.")
     if not np.all(np.isfinite(values)):
         raise ValueError("The unitary must have finite entries.")
     identity = np.eye(values.shape[0], dtype=np.complex128)
     unitarity_error = float(np.linalg.norm(values.conj().T @ values - identity, ord=2))
-    if unitarity_error > 1e-10:
+    if unitarity_error > unitarity_tolerance:
         raise ValueError(
-            f"Input is not unitary within 1e-10 (error {unitarity_error:.6g})."
+            "Input is not unitary within "
+            f"{unitarity_tolerance:g} (error {unitarity_error:.6g})."
         )
     num_qubits = values.shape[0].bit_length() - 1
-    circuit = _ONE_QUBIT(values) if num_qubits == 1 else qs_decomposition(values)
+    if num_qubits == 0:
+        circuit = QuantumCircuit(global_phase=float(np.angle(values[0, 0])))
+    else:
+        circuit = _ONE_QUBIT(values) if num_qubits == 1 else qs_decomposition(values)
     if set(circuit.count_ops()).difference(_ELEMENTARY_GATES):
         raise RuntimeError("Qiskit synthesis returned a non-elementary instruction.")
     synthesis_error = float(np.linalg.norm(Operator(circuit).data - values, ord=2))
