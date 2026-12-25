@@ -280,4 +280,3 @@ def test_incompatible_dimensions_and_matrix_relation_are_rejected():
             np.eye(2),
             np.eye(2),
         )
-

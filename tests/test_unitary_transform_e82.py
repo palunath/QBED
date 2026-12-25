@@ -393,4 +393,3 @@ def test_a_measured_bound_violation_fails_the_result(monkeypatch):
     assert result.status == "failed"
     assert result.diagnostics.best_cross_bound.measured_error_covered is False
     assert any("exceeds at least one" in warning for warning in result.encoding.warnings)
-
