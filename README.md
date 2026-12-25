@@ -18,6 +18,7 @@ quantum advantage.
 | Reproducible multi-method benchmark and Pareto selection | Legacy runner/UI: D2 and FABLE; `run_candidates`: all registered builders, including SVD |
 | Deterministic matrix families | Available; bounded working-set estimate |
 | Local Streamlit laboratory, experiment history, and comparison archive | Available |
+| Native PySide6 desktop laboratory | Available; matrix workbench, LCU quantum addition, block-encoding builds, circuit explorer, benchmarks, history, and settings |
 | S-FABLE, LS-FABLE, BITBLE, Unitaria, Laplacian and selected sparse methods | Literature/external-code registry only; no QBED adapters |
 
 The project is a prototype. Numerical verification within a tolerance is not
@@ -95,6 +96,44 @@ Open [http://localhost:8501](http://localhost:8501). The app performs matrix
 analysis and D2 construction locally; it does not call an external service.
 After installing dependencies, no Internet connection is needed for normal
 local use.
+
+### Native desktop application
+
+The PySide6 desktop app runs as a native local window and uses the same
+scientific builders and independent verifier as the rest of QBED:
+
+```powershell
+.\.venv\Scripts\python.exe -m qbed.desktop
+```
+
+It includes a complex matrix editor and operations, compatible block-encoding
+builders (including E8 transformations), source/transpiled circuit inspection
+and export, reproducible benchmarks, settings, and a local experiment history.
+Desktop experiments are stored under the operating system's user data
+directory (`%LOCALAPPDATA%\QBED\experiments` on Windows, or the XDG data
+directory on Linux); the desktop app does not require a hosted service.
+
+#### Quantum Addition Lab
+
+The Matrix Lab workbench contains a dedicated **Quantum Addition Lab** tab.
+It computes the classical `C = A + B`, chooses a compatible existing builder
+for each input (D2 for exactly diagonal matrices, otherwise the generic SVD
+dilation), and builds a separate LCU circuit:
+
+`PREP† · SELECT(U_A, U_B) · PREP`, with
+`alpha_C = alpha_A + alpha_B`.
+
+The LCU selection qubit uses positive weights proportional to the input
+normalizations; each branch retains its own block-encoding ancillas. QBED
+independently verifies the extracted zero-ancilla block against the zero-padded
+sum, before and after the same reproducible transpilation configuration. Three
+result tabs display the input and sum matrices alongside the actual source and
+transpiled circuits, metrics, and measured spectral/Frobenius errors. PREP,
+SELECT, and PREP† are also viewable. QPY export preserves the Qiskit circuit;
+OpenQASM 2 export is offered only when the generated text can be parsed back.
+Because the selection angle is computed numerically, the LCU result is not
+marked exact and has no certified error bound; a passing tolerance is not a
+proof. This is a sum via LCU, not merely a direct encoding of `A+B`.
 
 ### Laboratory pages
 
@@ -207,6 +246,9 @@ qbed/
     method_comparison_page.py  Method comparison and Pareto page
     components.py           Shared circuit, matrix, and result views
     matrix_input.py         Bounded manual / CSV / NPY parsing
+  desktop/                  Native PySide6 workbench and local experiment UI
+    quantum_addition.py     LCU circuit construction and independent verification
+    quantum_addition_lab.py Three-matrix/circuit addition interface
 tests/                      Independent pytest coverage
 docs/                       Derivation, state of art, protocol, and progress
 examples/                   Reproducible experiments

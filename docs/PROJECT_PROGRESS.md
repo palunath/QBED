@@ -84,6 +84,11 @@ quantum advantage or algorithm discovery.
   both cross bounds, their minimum, and the simplified bound when its norm
   conditions hold. Every reported propagation value is labeled conditional
   and not formally certified; a measured violation fails the result.
+- Added E8.3 Fourier construction for power-of-two circulant matrices.
+  It validates the exact indexing convention, derives `fft(c)`, reuses D2 for
+  the diagonal stage, composes `F`, D2, then `F†`, and independently verifies
+  source, final, and transpiled blocks. The QFT circuit's `Operator` is checked
+  directly against the signed Fourier matrix in Qiskit's little-endian order.
 
 ## Verification
 
@@ -102,6 +107,14 @@ quantum advantage or algorithm discovery.
   approximate source encodings, relation residuals, unavailable bounds, and
   injected violation.
 - E8.2 `compileall`, `pip check`, and `git diff --check` pass.
+- E8.3 focused tests cover Fourier operator/sign/order, circulant
+  diagonalization and singular values, complex non-Hermitian matrices,
+  normalization including the zero matrix, exact-structure rejection,
+  approximate D2 diagnostics, source/final/transpiled verification, and
+  source-to-final full-unitary composition.
+- Full suite after E8.3: **197 passed**. The three warnings are existing
+  Qiskit `Gate.control()` deprecation warnings. E8.3 `compileall`,
+  `pip check`, and `git diff --check` pass.
 - Phase B `compileall` and `pip check` pass.
 - Streamlit `AppTest` exercised comparison execution and local save/reload.
 - Browser-tested the new comparison route and a real generated D2/FABLE
@@ -146,6 +159,26 @@ quantum advantage or algorithm discovery.
   propagation estimates are unavailable when the source circuit fails its
   numerical unitarity check. Synthesis, source, and final dense verification
   remain limited to nine total qubits.
+- E8.3 uses `F[j,k] = exp(-2*pi*i*j*k/N)/sqrt(N)`, `lambda = fft(c)`, and
+  `C[j,k] = c[(j-k) mod N]`, so `C = F† diag(lambda) F`. Qiskit's `QFTGate`
+  is inverted to synthesize this forward `F`; its matrix is checked directly,
+  without ignoring global phase. The composed circuit applies `F`, D2, then
+  `F†`, acts only on the source system register, and preserves D2's `alpha`
+  and ancilla partition.
+- E8.3 accepts only power-of-two dimensions and exact circulant structure.
+  A tolerance-based validator may classify a residual, but the constructor
+  never projects an approximately circulant matrix onto a circulant one.
+  Non-power-of-two dimensions are rejected rather than implicitly padded,
+  because matrix padding would not generally preserve circulant structure.
+- E8.3 reports source, final, and transpiled block errors in absolute matrix
+  units and normalized by `alpha`, plus measured Fourier synthesis,
+  unitarity, diagonalization, and composition residuals. Its propagated
+  formula is explicitly conditional and not a certified output bound;
+  `BlockEncoding.exact` is false and `error_bound` is `None`. Resource records
+  include source/transpiled gate costs, timing, and transpilation settings.
+  The mathematical `alpha_min` is `max(abs(fft(c)))`; D2 uses that value for
+  nonzero inputs and its established `alpha=1` convention for the zero input.
+  Inputs whose values would change on conversion to complex128 are rejected.
 - D2, the optional FABLE adapter, and a generic SVD reference are integrated.
   S-FABLE, LS-FABLE, BITBLE, Unitaria, Laplacian BEQC, and selected
   explicit-sparse implementations are tracked as literature or external-code
