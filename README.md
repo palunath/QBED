@@ -7,6 +7,58 @@ its D2 diagonal constructor and an optional adapter to the upstream FABLE
 implementation. It does not claim to discover new algorithms or provide a
 quantum advantage.
 
+## Scientific Scope
+
+### Scientific objective
+
+QBED is a reproducible research prototype for constructing, inspecting,
+independently verifying, and benchmarking quantum block encodings. It provides
+an experimental environment for studying construction methods, resource costs,
+approximation errors, and implementation trade-offs.
+
+### Implementation status
+
+- **Implemented QBED constructions:** D2 for diagonal matrices and the E8.3
+  circulant/Fourier construction. E8.1 applies unitary transformations to
+  existing block encodings; E8.2 provides conditional error-propagation
+  calculations. These E8 transformations and diagnostics are not additional
+  general-purpose source-matrix builders.
+- **Optional external adapter:** FABLE is integrated through an adapter to the
+  upstream `fable-circuits` implementation. It requires the optional FABLE
+  dependency and is independently verified when available.
+- **Reference construction:** the generic dense SVD dilation is implemented as
+  a reference builder; it is not SIABLE.
+- **Literature or external-code references without QBED integration:** S-FABLE
+  and LS-FABLE are literature entries. Explicit sparse circuits, `sparse_be`,
+  Unitària, Laplacian BEQC, and BITBLE refer to external implementations or
+  research methods; QBED does not currently provide their builders or adapters.
+  Their presence in the method registry is informational and does not mean they
+  can be run or verified by QBED.
+
+### Verification and scientific rigor
+
+Numerical verification checks the constructed circuit's unitarity and its
+independently extracted encoded block using floating-point tolerances. Passing
+these checks is evidence within the stated tolerances, not a mathematical
+proof of exactness. Measured approximation errors must remain distinct from
+theoretical bounds; conditional or uncertified estimates are identified as
+such.
+
+Resource measurements depend on the transpilation configuration, simulator,
+matrix dimensions, and other experimental settings. Reproducible benchmarks
+make like-for-like comparisons possible when those settings are recorded, but
+do not establish quantum advantage.
+
+### Explicit non-claims
+
+QBED does not claim:
+
+- To discover new quantum algorithms automatically.
+- To prove mathematical correctness solely through numerical experiments.
+- To demonstrate quantum advantage.
+- To make hardware performance claims unless actual hardware experiments have
+  been performed and documented.
+
 ## Current capabilities
 
 | Component | Status |
