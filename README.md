@@ -1,10 +1,63 @@
 # QBED
 
-**Quantum Block Encoding Discovery** is a local research prototype for
-constructing, verifying, and measuring quantum block encodings. QBED includes
+**Quantum Block Encoding Discovery** (QBED) is a local scientific desktop
+research laboratory for constructing, verifying, and measuring quantum block
+encodings. Its primary interface is a native PySide6 application. QBED includes
 its D2 diagonal constructor and an optional adapter to the upstream FABLE
 implementation. It does not claim to discover new algorithms or provide a
 quantum advantage.
+
+## Scientific Scope
+
+### Scientific objective
+
+QBED is a reproducible research prototype for constructing, inspecting,
+independently verifying, and benchmarking quantum block encodings. It provides
+an experimental environment for studying construction methods, resource costs,
+approximation errors, and implementation trade-offs.
+
+### Implementation status
+
+- **Implemented QBED constructions:** D2 for diagonal matrices and the E8.3
+  circulant/Fourier construction. E8.1 applies unitary transformations to
+  existing block encodings; E8.2 provides conditional error-propagation
+  calculations. These E8 transformations and diagnostics are not additional
+  general-purpose source-matrix builders.
+- **Optional external adapter:** FABLE is integrated through an adapter to the
+  upstream `fable-circuits` implementation. It requires the optional FABLE
+  dependency and is independently verified when available.
+- **Reference construction:** the generic dense SVD dilation is implemented as
+  a reference builder; it is not SIABLE.
+- **Literature or external-code references without QBED integration:** S-FABLE
+  and LS-FABLE are literature entries. Explicit sparse circuits, `sparse_be`,
+  Unitària, Laplacian BEQC, and BITBLE refer to external implementations or
+  research methods; QBED does not currently provide their builders or adapters.
+  Their presence in the method registry is informational and does not mean they
+  can be run or verified by QBED.
+
+### Verification and scientific rigor
+
+Numerical verification checks the constructed circuit's unitarity and its
+independently extracted encoded block using floating-point tolerances. Passing
+these checks is evidence within the stated tolerances, not a mathematical
+proof of exactness. Measured approximation errors must remain distinct from
+theoretical bounds; conditional or uncertified estimates are identified as
+such.
+
+Resource measurements depend on the transpilation configuration, simulator,
+matrix dimensions, and other experimental settings. Reproducible benchmarks
+make like-for-like comparisons possible when those settings are recorded, but
+do not establish quantum advantage.
+
+### Explicit non-claims
+
+QBED does not claim:
+
+- To discover new quantum algorithms automatically.
+- To prove mathematical correctness solely through numerical experiments.
+- To demonstrate quantum advantage.
+- To make hardware performance claims unless actual hardware experiments have
+  been performed and documented.
 
 ## Current capabilities
 
@@ -12,11 +65,12 @@ quantum advantage.
 | --- | --- |
 | D2 diagonal block encoding | Available; exact and explicit approximate modes |
 | FABLE block encoding | Optional upstream `fable-circuits` adapter; independently tested |
+| SVD dilation reference | Generic dense, one-ancilla reference; not SIABLE |
 | Matrix analysis and compatibility registry | Available; explicit tolerances and resource limits |
 | Independent numerical verifier | Available |
-| Reproducible multi-method benchmark and Pareto selection | D2 and FABLE only; other methods are not simulated |
+| Reproducible multi-method benchmark and Pareto selection | Legacy runner/UI: D2 and FABLE; `run_candidates`: all registered builders, including SVD |
 | Deterministic matrix families | Available; bounded working-set estimate |
-| Local Streamlit laboratory, experiment history, and comparison archive | Available |
+| Native PySide6 desktop laboratory (primary interface) | Available; matrix workbench, LCU quantum addition, block-encoding builds and transformations, circuit explorer, benchmarks, history, and settings |
 | S-FABLE, LS-FABLE, BITBLE, Unitaria, Laplacian and selected sparse methods | Literature/external-code registry only; no QBED adapters |
 
 The project is a prototype. Numerical verification within a tolerance is not
@@ -45,10 +99,11 @@ python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
 
-The declared web dependencies are Streamlit 1.69.0 and Plotly 7.2.0. The
-scientific stack uses Qiskit 2.6.3, NumPy, SciPy, pytest, and the supporting
-packages in `requirements.txt`. Dependency versions other than the explicit
-pins may resolve to newer compatible releases.
+The scientific and desktop stack uses PySide6, Qiskit 2.6.3, NumPy, SciPy,
+pytest, and the supporting packages in `requirements.txt`. That file also
+retains Streamlit 1.69.0 and Plotly 7.2.0 for the secondary local interface;
+the primary desktop application runs as a native window. Dependency versions
+other than the explicit pins may resolve to newer compatible releases.
 
 FABLE is optional and is not installed with the base requirements. To enable
 the upstream implementation adapter:
@@ -75,44 +130,77 @@ block spectral error was approximately `1.21e-16` and the unitarity error
 approximately `6.81e-16`. These are measured floating-point results for this
 small example, not a general proof.
 
-## Run the local laboratory
+## QBED Desktop Laboratory (primary interface)
 
-The Windows launcher binds Streamlit to loopback, disables its usage
-statistics collection, and uses port 8501:
-
-```powershell
-.\run_lab.ps1
-```
-
-Or run it directly:
+Launch the native PySide6 application from the project root:
 
 ```powershell
-.\.venv\Scripts\python.exe -m streamlit run qbed\web\app.py --server.address=127.0.0.1 --server.port=8501 --browser.gatherUsageStats=false
+.\.venv\Scripts\python.exe -m qbed.desktop
 ```
 
-Open [http://localhost:8501](http://localhost:8501). The app performs matrix
-analysis and D2 construction locally; it does not call an external service.
-After installing dependencies, no Internet connection is needed for normal
-local use.
+On Linux, use the project environment's Python:
 
-### Laboratory pages
+```bash
+python -m qbed.desktop
+```
 
-- **Dashboard:** real saved-experiment counts, implemented method/module
-  states, known limitations, and an optional local pytest run.
-- **New experiment:** manual complex matrix entry or CSV/NPY import, generated
-  examples, property analysis, method compatibility, construction mode,
-  verification and transpilation settings.
-- **History & compare:** reopen stored experiments, compare measured resources,
-  reproduce with saved settings, and export a complete ZIP bundle.
-- **Benchmarks:** compare actual recorded dimensions, gates, depths, times,
-  block errors, and validation statuses.
-- **Method comparison:** run compatible D2/FABLE circuits against generated
-  or supplied matrices, review registry status, choose Pareto objectives, and
-  save or download matrices, parameters, versions, verification reports, and QPY circuits.
+The desktop app runs locally as a native window. Its scientific workbench
+includes:
 
-Input uploads are limited to 8 MiB and 128 rows/columns in the UI. Dense
-verification is limited to 9 total qubits to bound memory use. Large circuits
-are shown as bounded text rather than rendered as oversized diagrams.
+- **Matrix Lab:** complex matrix entry/import, analysis, and supported matrix
+  operations.
+- **Quantum Addition Lab:** classical `C = A + B` alongside a separate LCU
+  circuit using the compatible block encodings of A and B.
+- **Block encodings and transformations:** available builders, including the
+  E8 transformations, with explicit compatibility and resource limits.
+- **Circuit Explorer:** logical/structural explanations plus the actual
+  Qiskit source and transpiled circuits, with inspection and export.
+- **Independent verification:** numerical checks of the block extracted from
+  the constructed circuits, clearly distinguished from proofs of exactness.
+- **Reproducible benchmarks:** resource measurements using an explicit,
+  reproducible transpilation configuration.
+- **Experiment history and persistence:** save, reopen, compare, and reproduce
+  local experiments.
+- **Settings and local storage:** configure verification and benchmark options;
+  experiment data is stored under `%LOCALAPPDATA%\QBED\experiments` on Windows
+  or the XDG data directory on Linux.
+
+The desktop application does not require a hosted service. After installing
+its dependencies, it can be used offline.
+
+### Limitations
+
+- The shared CSV/NPY matrix loader limits file payloads to 8 MiB. The desktop
+  TXT import path reads text files directly and does not apply this byte-size
+  limit.
+- Matrix editors and import parsers limit matrices to 128 rows and 128 columns.
+- Dense verification supports at most 9 total qubits; the desktop setting can
+  lower this limit but cannot raise it.
+- Circuit text output is capped at 200,000 characters. Graphical circuit views
+  show windows of at most 18 operations rather than drawing a large circuit as
+  one oversized diagram.
+
+### Quantum Addition Lab
+
+The Matrix Lab workbench contains a dedicated **Quantum Addition Lab** tab.
+It computes the classical `C = A + B`, chooses a compatible existing builder
+for each input (D2 for exactly diagonal matrices, otherwise the generic SVD
+dilation), and builds a separate LCU circuit:
+
+`PREP† · SELECT(U_A, U_B) · PREP`, with
+`alpha_C = alpha_A + alpha_B`.
+
+The LCU selection qubit uses positive weights proportional to the input
+normalizations; each branch retains its own block-encoding ancillas. QBED
+independently verifies the extracted zero-ancilla block against the zero-padded
+sum, before and after the same reproducible transpilation configuration. Three
+result tabs display the input and sum matrices alongside the actual source and
+transpiled circuits, metrics, and measured spectral/Frobenius errors. PREP,
+SELECT, and PREP† are also viewable. QPY export preserves the Qiskit circuit;
+OpenQASM 2 export is offered only when the generated text can be parsed back.
+Because the selection angle is computed numerically, the LCU result is not
+marked exact and has no certified error bound; a passing tolerance is not a
+proof. This is a sum via LCU, not merely a direct encoding of `A+B`.
 
 ## D2 mathematical convention
 
@@ -191,21 +279,29 @@ existing D2 experiments.
 
 ```text
 qbed/
-  builders/                 D2 and optional FABLE circuit adapters
-  discovery/                Matrix analysis, registry, and strategy selection
+  builders/                 D2, FABLE, SVD, and E8 construction /
+                            transformation modules
+  core/                     Block-encoding models, builder interfaces, and registry
+  discovery/                Matrix analysis, method compatibility, and strategy
+                            selection
   verifier/                 Independent numerical checks
-  benchmarker/              Matrix families, comparison, and Pareto selection
-  experiments/              JSON / NPZ / QPY persistence
-  visualization/            Matrix heatmaps and circuit text
-  web/
-    app.py                  Streamlit entry point and page routing
-    dashboard.py            Status and local test runner
-    new_experiment.py       Matrix input and D2 construction page
-    history_page.py         Saved experiment history and comparison
-    benchmarks_page.py      Recorded benchmark table
-    method_comparison_page.py  Method comparison and Pareto page
-    components.py           Shared circuit, matrix, and result views
-    matrix_input.py         Bounded manual / CSV / NPY parsing
+  benchmarker/              Matrix families, candidate campaigns, and Pareto
+                            selection
+  experiments/              Experiment and comparison persistence
+  visualization/            Matrix heatmaps and bounded circuit text
+  web/                      Secondary local Streamlit interface
+  desktop/
+    app.py                  Native PySide6 entry point
+    build_service.py        Builder orchestration, verification, and metrics
+    matrix_lab.py           Matrix editor and local matrix operations
+    block_lab.py            Block-encoding construction workflow
+    quantum_addition.py     LCU circuit construction and independent verification
+    quantum_addition_lab.py LCU addition interface
+    circuit_explorer.py     Logical, source, transpiled, and text circuit views
+    benchmark_lab.py        Reproducible desktop benchmarks
+    history_page.py         Local experiment history
+    settings_page.py        Verification and benchmark settings
+    storage.py              Local experiment persistence
 tests/                      Independent pytest coverage
 docs/                       Derivation, state of art, protocol, and progress
 examples/                   Reproducible experiments
@@ -217,7 +313,8 @@ See [the state-of-the-art review](docs/STATE_OF_THE_ART.md),
 [open research questions](docs/RESEARCH_QUESTIONS.md) for scope, sources, and
 interpretation limits.
 
-The scientific engine remains separate from the Streamlit interface.
+The scientific engine is independent of its user-interface layers; the native
+PySide6 application is the primary QBED interface.
 
 ## Contributing
 
